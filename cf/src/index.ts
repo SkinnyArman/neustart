@@ -429,12 +429,16 @@ async function handleUpdate(update: any, env: Env, tg: Telegram, wait?: (p: Prom
   // the one kind of plain message the bot reads, and only replies to its own.
   // Telegram splits a long paste into several messages: the reply, then plain ones right after.
   const ours = isOwner || String(update.message?.chat?.id) === String(env.TELEGRAM_CHAT_ID);
-  if (!update.callback_query && !isCommand && update.message?.reply_to_message?.from?.is_bot && ours
+  // In a forum topic Telegram makes every message a "reply" to the topic's first message: that's no reply to anything.
+  const m = update.message;
+  const replyTo = m?.reply_to_message && !m.reply_to_message.forum_topic_created && m.reply_to_message.message_id !== m.message_thread_id
+    ? m.reply_to_message : null;
+  if (!update.callback_query && !isCommand && replyTo?.from?.is_bot && ours
       && (await pastePart(env, store, tg, update.message, wait, false))) return;
-  if (!update.callback_query && !isCommand && update.message?.text && !update.message.reply_to_message && ours
+  if (!update.callback_query && !isCommand && update.message?.text && !replyTo && ours
       && (await pastePart(env, store, tg, update.message, wait, true))) return;
   // A job's link in the jobs topic (or privately, or /addjob <link>): read the ad, post it as a card.
-  if (!update.callback_query && update.message?.text && !update.message.reply_to_message && ours
+  if (!update.callback_query && update.message?.text && !replyTo && ours
       && (!isCommand || /^\/addjob(@\S+)?(\s|$)/i.test(text))
       && (await jobLink(env, store, tg, update.message, wait))) return;
 

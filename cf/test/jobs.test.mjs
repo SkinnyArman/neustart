@@ -1353,6 +1353,11 @@ console.log("\n18. a job from its link: read from the page, posted as a card");
     assert.match(c.find((x) => x.method === "sendMessage").body.text, /Frontend Developer React/);
   });
 
+  // in a forum topic every message comes as a "reply" to the topic's first message - the bot's own, it made the topic
+  c = await say("diba https://jobs.example.com/job/77", { reply_to_message: { message_id: 965, message_thread_id: 965, forum_topic_created: { name: "Jobs" }, from: { id: 42, is_bot: true } } });
+  await ok("a link in a forum topic (Telegram marks it a reply to the topic's first message): still added", () => {
+    assert.ok(c.some((x) => x.method === "sendMessage" && /Werkstudent Data Analyst/.test(x.body.text) && !/Already/.test(x.body.text)));
+  });
   for (const [what, msg] of [["a message about a link", ["schaut mal https://jobs.example.com/job/99 krass"]], ["a link in another topic", ["https://jobs.example.com/job/98", { message_thread_id: 111 }]]]) {
     const before = count();
     c = await say(...msg);
