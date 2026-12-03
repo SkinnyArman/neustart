@@ -1245,6 +1245,22 @@ export const THIN_AD = 800;
 /** Where a letter was asked for: a button press, or a pasted ad (no button to answer). */
 interface Press { answer: (text?: string) => Promise<unknown>; message?: { message_id: number; chat: { id: number | string } }; from?: number }
 
+// ---------------------------------------------------------------- the city to say
+/** The city a job's CV and letter say: a "local" one when the job is in one of its towns, else the person's own. */
+export function placeFor(p: Pick<Person, "city" | "local">, row: Pick<JobRow, "place">): string {
+  const where = fold(row.place ?? "");
+  for (const l of p.local ?? [])
+    if (l.towns.some((t) => new RegExp(`(^|[^\\p{L}])${fold(t).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}])`, "u").test(where))) return l.place;
+  return p.city;
+}
+/** A person as their letters see them for a job in another of their cities: that city wherever their own one stood. */
+export function asIn(p: Person, place: string): Person {
+  if (!place || !p.city || place === p.city) return p;
+  const own = new RegExp(`(?<![\\p{L}-])${p.city.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}-])`, "gu");
+  const swap = (x: string) => x.replace(own, place);
+  return { ...p, city: place, contact: p.contact.map(swap), availability: swap(p.availability), summary: swap(p.summary), cv: swap(p.cv) };
+}
+
 // ---------------------------------------------------------------- 📄 a CV for the job
 /** A CV being made for a job: the gaps the ad showed, the CV's language, the ad, and the message with the questions. */
 interface CvJob { gaps: string[]; lang: string; text: string; msg?: number | null }
@@ -1278,7 +1294,10 @@ async function cvButton(env: JobsEnv, store: Store, tg: Telegram, cfg: Config, r
   const j = cfg.jobs;
   const w = byId(j, who) ? who : peopleOf(j, row.person)[0] ?? ids(j)[0];
   const name = nameOf(j, w);
-  const base: CvBase | null = JSON.parse((await store.kvGet(`cv_content:${w}`)) ?? "null");
+  let base: CvBase | null = JSON.parse((await store.kvGet(`cv_content:${w}`)) ?? "null");
+  // a job near another of their cities: the CV's contact line says that city
+  const person = byId(j, w);
+  if (base?.contact && person) { const pl = placeFor(person, row); if (pl !== person.city) base = { ...base, contact: { ...base.contact, place: pl } }; }
   if (!base?.versions || !Object.keys(base.versions).length) {
     await cq.answer(`No base CV for ${name} yet: put cv/${w}.json in and run npm run cv`);
     return;
@@ -1358,7 +1377,9 @@ interface SavedLetter { l: Letter; pdf?: number | null; msg?: number | null; tex
 async function letterButton(env: JobsEnv, store: Store, tg: Telegram, cfg: Config, row: JobRow, act: string, who: string, cq: Press, note = ""): Promise<void> {
   const j = cfg.jobs;
   const w = byId(j, who) ? who : peopleOf(j, row.person)[0] ?? ids(j)[0];
-  const p = (await people(store, j))[w];
+  // a job near another of their cities: the letter says that city, its letterhead and its place and date too
+  const p0 = (await people(store, j))[w];
+  const p = asIn(p0, placeFor(p0, row));
   const key = `letter:${row.id}:${w}`;
   const saved: SavedLetter | null = JSON.parse((await store.kvGet(key)) ?? "null");
   const cheap = env.FINDS_MODEL || "gpt-5.6-luna";

@@ -228,6 +228,11 @@ which); the same link again shows its card. LinkedIn refuses Cloudflare, so
 for a LinkedIn link it asks for the ad's text as a reply. A message with a
 link and other words is left alone.
 
+A person can live in one city and apply near another: `local: { Cottbus:
+[Cottbus, Spremberg, …] }` makes a job in one of those towns say Cottbus on
+its CV and cover letter (letterhead, place and date, what the AI is told),
+every other job the person's own `city`.
+
 📄 CV (needs a base CV, see `npm run cv`): a one-page PDF of the person's CV
 for that job. The cheap model lists what the ad asks for that the CV doesn't
 show, and the bot asks once per skill - never used · basics · used it - and

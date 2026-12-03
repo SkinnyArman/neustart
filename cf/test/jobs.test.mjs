@@ -1385,4 +1385,50 @@ console.log("\n18. a job from its link: read from the page, posted as a card");
   globalThis.fetch = f0;
 }
 
+console.log("\n19. a job near another of their cities: its letter and CV say that city");
+{
+  const LOCAL = { ...CONFIG, jobs: { ...CONFIG.jobs, people: CONFIG.jobs.people.map((p) => p.id === "diba"
+    ? { ...p, city: "Berlin", contact: ["Berlin", "test@example.com"], availability: "studies in Cottbus, lives in Berlin",
+        local: { Cottbus: ["Spremberg", "Senftenberg"] } } : p) } };
+  const jl = normalize(LOCAL).jobs, diba = jl.people.find((p) => p.id === "diba");
+  await ok("the config: a city to say and its towns (the city itself counts too)", () =>
+    assert.deepEqual(diba.local, [{ place: "Cottbus", towns: ["Cottbus", "Spremberg", "Senftenberg"] }]));
+  await ok("which jobs: one in or near those towns gets Cottbus, any other the person's own city", () => {
+    assert.equal(J.placeFor(diba, { place: "Cottbus" }), "Cottbus");
+    assert.equal(J.placeFor(diba, { place: "03046 Cottbus, Deutschland" }), "Cottbus");
+    assert.equal(J.placeFor(diba, { place: "Spremberg · hybrid" }), "Cottbus");
+    assert.equal(J.placeFor(diba, { place: "Berlin" }), "Berlin");
+    assert.equal(J.placeFor(diba, { place: "Cottbusser Tor, Berlin" }), "Berlin", "a whole word, not part of one");
+    assert.equal(J.placeFor({ city: "Leipzig", local: [] }, { place: "Cottbus" }), "Leipzig", "no local cities: always their own");
+  });
+  await ok("the person as the letter sees them: Cottbus wherever Berlin stood, the university's name untouched", () => {
+    const q = J.asIn({ ...diba, cv: "Test Person. Berlin, Germany. M.Sc. at BTU Cottbus-Senftenberg." }, "Cottbus");
+    assert.deepEqual([q.city, q.contact[0], q.availability], ["Cottbus", "Cottbus", "studies in Cottbus, lives in Cottbus"]);
+    assert.equal(q.cv, "Test Person. Cottbus, Germany. M.Sc. at BTU Cottbus-Senftenberg.");
+    assert.equal(J.asIn(diba, "Berlin"), diba, "its own city: unchanged");
+  });
+
+  const [DBc, stc, Ec] = await fresh(LOCAL);
+  await J.jobsStep(Ec, stc, tg);                                  // makes the table
+  const t0 = Math.floor(Date.now() / 1000);
+  for (const [id, place, msg] of [["ba:cb1", "Cottbus", 1801], ["ba:be1", "Berlin", 1802]])
+    DBc.raw.prepare("INSERT INTO jobs (id, dkey, source, title, company, place, url, remote, kind, text, status, person, facts, first_seen, posted_at, msg_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run(id, id, "Jobbörse", `Werkstudent Data ${place}`, `Firma ${place}`, place, `https://x/${id}`, 0, "werkstudent",
+        "Aufgaben: Dashboards mit SQL und Python bauen. ".repeat(30), "posted", "diba", JSON.stringify({ kind: "werkstudent", german: "B2", skills: ["SQL"] }), t0, t0, msg);
+  const tap = async (data, message_id) => { net.tg = []; await worker.fetch(new Request("https://w/", { method: "POST",
+    headers: { "X-Telegram-Bot-Api-Secret-Token": "s", "Content-Type": "application/json" },
+    body: JSON.stringify({ callback_query: { id: "q", data, from: { id: 555 }, message: { chat: { id: -100 }, message_id } } }) }), Ec); return net.tg; };
+  let c = await tap("jb:letter:diba:ba:cb1", 1801);
+  await ok("✍️ on a job in Cottbus: the letter's place and date, its letterhead and what the AI is told all say Cottbus", () => {
+    const pdf = c.find((x) => x.method === "sendDocument").body.document.text;
+    assert.match(pdf, /\(Cottbus, \d\d\.\d\d\.\d{4}\)/); assert.ok(!/\(Berlin/.test(pdf));
+    assert.match(net.letters.at(-1).sys, /studies in Cottbus, lives in Cottbus/);
+  });
+  c = await tap("jb:letter:diba:ba:be1", 1802);
+  await ok("…and on a job in Berlin: Berlin, as always", () => {
+    assert.match(c.find((x) => x.method === "sendDocument").body.document.text, /\(Berlin, \d\d\.\d\d\.\d{4}\)/);
+    assert.match(net.letters.at(-1).sys, /lives in Berlin/);
+  });
+}
+
 console.log(`\nall ${pass} jobs checks passed`);

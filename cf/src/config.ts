@@ -37,6 +37,8 @@ export interface Person {
   contact: string[];      // the cover letter's letterhead: address, email, phone (each a line; private)
   languages: string[];    // what they speak; a job needing another language is left out (German and English always count)
   city: string;           // the letter's place and date line
+  /** Other cities to say for jobs in or near them: a job in one of the towns gets that city on its CV and letter. */
+  local: { place: string; towns: string[] }[];
 }
 
 export interface City { name: string; radius_km: number }
@@ -201,6 +203,10 @@ export function normalize(raw: unknown): Config {
       german_max: /^(none|[abc][12])$/i.test(str(p.german_max)) ? str(p.german_max).toLowerCase() : "",
       contact: Array.isArray(p.contact) ? list(p.contact) : p.contact && typeof p.contact === "object" ? Object.values(p.contact).map((v) => str(v)).filter(Boolean) : list(p.contact),
       city: str(p.city, city),
+      // local: { Cottbus: [Cottbus, Spremberg, …] } - the city to say, and the towns that count as it
+      local: p.local && typeof p.local === "object" && !Array.isArray(p.local)
+        ? Object.entries(p.local).map(([place, towns]) => ({ place: str(place), towns: [...new Set([str(place), ...list(towns)])].filter(Boolean) })).filter((l) => l.place)
+        : [],
       languages: [...new Set(["german", "english", ...list(p.languages).map((l) => l.toLowerCase())])],
     });
   });
