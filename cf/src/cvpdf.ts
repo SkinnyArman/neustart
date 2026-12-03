@@ -13,8 +13,8 @@ import { CV_FONTS, CV_ICONS } from "./cvassets.ts";
 export interface CvEntry { title: string; org: string; url?: string; dates?: string; place?: string; about?: string; bullets?: string[] }
 export interface CvVersion {
   title?: string; doctitle?: string;
-  h?: { profile?: string; work?: string; edu?: string; skills?: string; langs?: string };
-  profile?: string; jobs?: CvEntry[]; edu?: CvEntry[];
+  h?: { profile?: string; work?: string; projects?: string; edu?: string; skills?: string; langs?: string };
+  profile?: string; jobs?: CvEntry[]; projects?: CvEntry[]; edu?: CvEntry[];
   skills?: [string, string][]; langs?: [string, string][];
 }
 export interface CvContact { place?: string; email?: string; phone?: string; github?: string; linkedin?: string }
@@ -179,6 +179,7 @@ export function cvPdf(base: CvBase, v: CvVersion, lang = "de", measure = false):
   const h = v.h ?? {};
   if (v.profile) { heading(h.profile ?? "Profile"); lines(wrap(rich(v.profile), RIGHT - LEFT), LEFT); }
   if (v.jobs?.length) { heading(h.work ?? "Work Experience"); entries(v.jobs); }
+  if (v.projects?.length) { heading(h.projects ?? "Projects"); entries(v.projects); }
   if (v.edu?.length) { heading(h.edu ?? "Education"); entries(v.edu); }
   if (v.skills?.length) {
     heading(h.skills ?? "Skills");
