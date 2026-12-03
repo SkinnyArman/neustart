@@ -150,17 +150,65 @@ export function placeDate(city: string, t = Date.now()): string {
 }
 
 /** Read the employer's own page for the ad's full text, when what we have is thin. Plain text, scripts and menus left out. */
-export async function adText(url: string): Promise<string> {
-  if (!/^https?:\/\//.test(url) || /linkedin\.com|workingstudentjobs\.de|arbeitsagentur\.de/.test(url)) return "";
+// pages the Worker can't read itself: LinkedIn refuses Cloudflare, the other two need a browser
+const UNREADABLE = /linkedin\.com|workingstudentjobs\.de|arbeitsagentur\.de/;
+const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36";
+
+/** The readable text of an HTML page: no scripts, menus or tags, one line per block. */
+export function pageText(html: string): string {
+  return html.replace(/<(script|style|nav|header|footer|noscript|svg)[\s\S]*?<\/\1>/gi, " ").replace(/<br\s*\/?>|<\/(p|li|h\d|div)>/gi, "\n")
+    .replace(/<li[^>]*>/gi, "\n• ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d))).replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").replace(/^•$/gm, "").replace(/\n{2,}/g, "\n").trim();
+}
+
+async function fetchHtml(url: string): Promise<string> {
+  if (!/^https?:\/\//.test(url) || UNREADABLE.test(url)) return "";
   try {
-    const r = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36" }, redirect: "follow" });
+    const r = await fetch(url, { headers: { "User-Agent": UA, "Accept-Language": "de-DE,de;q=0.9,en;q=0.8" }, redirect: "follow" });
     if (!r.ok || !/html/i.test(r.headers.get("content-type") ?? "")) return "";
-    const html = (await r.text()).slice(0, 400_000);
-    const t = html.replace(/<(script|style|nav|header|footer|noscript|svg)[\s\S]*?<\/\1>/gi, " ").replace(/<br\s*\/?>|<\/(p|li|h\d|div)>/gi, "\n")
-      .replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
-      .replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{2,}/g, "\n").trim();
-    return t.length > 300 ? t.slice(0, 6000) : "";
+    return (await r.text()).slice(0, 400_000);
   } catch { return ""; }
+}
+
+/** The text of the employer's own page for an ad, when we only have a short version. */
+export async function adText(url: string): Promise<string> {
+  const t = pageText(await fetchHtml(url));
+  return t.length > 300 ? t.slice(0, 6000) : "";
+}
+
+/** An ad read from its page: what the page says about itself (schema.org JobPosting), and its text. */
+export interface AdPage { title?: string; company?: string; place?: string; remote?: boolean; text: string }
+/**
+ * A job ad from its link. Most job sites put the ad in the page as a
+ * schema.org JobPosting (Personio, SuccessFactors, StepStone…): title,
+ * company, place and the description from there. Otherwise only the page's
+ * text, for the AI to read. Null when the page can't be read at all.
+ */
+export async function adPage(url: string): Promise<AdPage | null> {
+  const html = await fetchHtml(url);
+  if (!html) return null;
+  const strip = (s: unknown) => pageText(String(s ?? "")).slice(0, 6000);
+  for (const m of html.matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
+    let d: any;
+    try { d = JSON.parse(m[1].trim()); } catch { continue; }
+    const all: any[] = (Array.isArray(d) ? d : [d]).flatMap((x) => (Array.isArray(x?.["@graph"]) ? x["@graph"] : [x]));
+    const jp = all.find((x) => [].concat(x?.["@type"] ?? []).includes("JobPosting" as never));
+    if (!jp) continue;
+    const loc = [].concat(jp.jobLocation ?? [])[0] as any;
+    const text = strip(jp.description);
+    if (text.length < 200) break;
+    return {
+      title: strip(jp.title).slice(0, 300) || undefined,
+      company: strip(jp.hiringOrganization?.name ?? jp.hiringOrganization).slice(0, 200) || undefined,
+      place: strip(loc?.address?.addressLocality ?? loc?.address?.addressRegion ?? "").slice(0, 200) || undefined,
+      remote: /TELECOMMUTE/i.test(String(jp.jobLocationType ?? "")),
+      text,
+    };
+  }
+  // no JobPosting: the page's text, more of it - menus and cookie notices often come first
+  const t = pageText(html);
+  return t.length > 300 ? { text: t.slice(0, 15000) } : null;
 }
 
 export type { Config };

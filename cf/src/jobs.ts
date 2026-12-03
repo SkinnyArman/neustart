@@ -26,7 +26,7 @@ import { xlsx } from "./xlsx.ts";
 import { nudgeCard, nudgeStep, setNudge } from "./nudge.ts";
 import { additions, check, cvText, fit, gapUser, GAP_SYSTEM, parseGaps, pickVersion, skillKey, tailorSystem, tailorUser, type Checked, type KnownSkills, type Level, type Mode } from "./cv.ts";
 import { cvPdf, type CvBase } from "./cvpdf.ts";
-import { adjustLetter, adText, learn, letterIssues, letterSystem, letterText, letterUser, parseLetter, placeDate, styleOf, type Letter } from "./letter.ts";
+import { adjustLetter, adPage, adText, learn, letterIssues, letterSystem, letterText, letterUser, parseLetter, placeDate, styleOf, type AdPage, type Letter } from "./letter.ts";
 import { letterPdf } from "./pdf.ts";
 import { introduce, topicOf } from "./topics.ts";
 import { noteError, noteOk } from "./watch.ts";
@@ -1496,6 +1496,7 @@ const pasteKey = (msg: any) => `jobs_paste:${msg?.chat?.id}:${msg?.from?.id}`;
 async function wantsReply(env: JobsEnv, store: Store, to: number): Promise<boolean> {
   if (JSON.parse((await store.kvGet(`jobs_letterask:${to}`)) ?? "null")) return true;
   if (JSON.parse((await store.kvGet(`jobs_adask:${to}`)) ?? "null")) return true;
+  if (JSON.parse((await store.kvGet(`jobs_linkask:${to}`)) ?? "null")) return true;
   await ensureTable(env.DB);
   return !!(await env.DB.prepare("SELECT 1 FROM jobs WHERE msg_id=?").bind(to).first());
 }
@@ -1536,6 +1537,148 @@ export async function pastePart(env: JobsEnv, store: Store, tg: Telegram, msg: a
   return true;
 }
 
+// ---------------------------------------------------------------- a job from its link
+// A job's link posted in the jobs topic (or sent privately, or /addjob <link>):
+// the bot reads the ad from the page and posts it as a card, matched like any
+// other job - the search skipped, someone found it themselves. A name with the
+// link ("arman https://…") says whose it is. Pages the Worker can't read
+// (LinkedIn): it asks for the ad's text as a reply.
+const LINK_SYSTEM = `You read the text of a web page that should be a job ad. Answer as JSON:
+{"is_job": true|false, "title": "…", "company": "…", "place": "…", "remote": true|false}
+title and company exactly as the ad writes them; place: the city, or "Remote"; remote: true only if the job is fully remote.`;
+const ADD_JOB = /^\/addjob(@\S+)?(\s|$)/i;
+
+/** "https://…", "arman https://…", "/addjob https://… diba": the link and who it's for; null for a message that only mentions a link. */
+export function parseJobLink(text: string, j: Jobs, command = false): { url: string; who: string | null } | null {
+  const m = /https?:\/\/[^\s<>]+/i.exec(text);
+  if (!m) return null;
+  const url = m[0].replace(/[).,;!?]+$/, "");
+  const rest = text.replace(m[0], " ").replace(ADD_JOB, " ").split(/\s+/).map((w) => w.replace(/[:,.!]+$/, "").toLowerCase()).filter(Boolean);
+  let who: string | null = null;
+  for (const w of rest) {
+    const p = j.people.find((x) => x.id.toLowerCase() === w || x.name.toLowerCase() === w);
+    if (p && !who) who = p.id;
+    else if (!command) return null;                 // other words: talk about a link, not a job to add
+  }
+  return { url, who };
+}
+
+/** A job's id from its link: a LinkedIn job's own (the same the LinkedIn search uses), else one from the address. */
+export async function linkId(url: string): Promise<string> {
+  const li = /linkedin\.com\/.*?(?:jobs\/view\/(?:[^/?#]*?-)?|currentJobId=)(\d{6,})/i.exec(url);
+  if (li) return `li:${li[1]}`;
+  const u = new URL(url);
+  const key = `${u.host.replace(/^www\./, "")}${u.pathname}`.replace(/\/(apply|bewerben)\/?$/i, "").replace(/\/+$/, "").toLowerCase();
+  const h = new Uint8Array(await crypto.subtle.digest("SHA-1", new TextEncoder().encode(key)));
+  return `ln:${[...h.slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** A message with a job's link: handled (true), or not one (false). The work happens after the answer to Telegram when it can. */
+export async function jobLink(env: JobsEnv, store: Store, tg: Telegram, msg: any, wait?: (p: Promise<unknown>) => void): Promise<boolean> {
+  const cfg = await loadConfig(store);
+  if (!cfg?.modules.jobs) return false;
+  const text = String(msg?.text ?? "").trim();
+  const command = ADD_JOB.test(text);
+  // nothing else is looked up (or created, like the jobs topic) for a message without a link
+  if (!command && !/https?:\/\//i.test(text)) return false;
+  const link = parseJobLink(text, cfg.jobs, command);
+  if (!link && !command) return false;
+  const where = await topic(cfg, store, tg);
+  if (!link) {
+    if (command) await tg.send("Send it as <code>/addjob https://…</code> (a name after it says whose it is), or just post the job's link in the jobs topic.",
+      { ...where, ...(msg.chat?.type === "private" ? {} : { reply_to_message_id: msg.message_id }) });
+    return command;
+  }
+  // in the group only in the jobs topic; privately always
+  const jobsTopic = await topicOf(cfg, store, tg, "jobs");
+  if (!command && msg.chat?.type !== "private" && jobsTopic && Number(msg.message_thread_id) !== jobsTopic) return false;
+  const work = addJobFromLink(env, store, tg, cfg, link, msg).catch(async (e: any) => {
+    console.error("job from a link failed:", e?.message ?? e);
+    if (/OpenAI/.test(String(e?.message))) await aiFailed(store, tg, e);
+    try { await tg.send(`⚠️ Couldn't add that job: ${esc(String(e?.message ?? e).slice(0, 200))}`, where); } catch { /* nothing more to do */ }
+  });
+  if (wait) wait(work); else await work;
+  return true;
+}
+
+async function addJobFromLink(env: JobsEnv, store: Store, tg: Telegram, cfg: Config, link: { url: string; who: string | null }, msg: any): Promise<void> {
+  const db = env.DB, j = cfg.jobs;
+  await ensureTable(db);
+  const where = await topic(cfg, store, tg);
+  const reply = msg.chat?.type === "private" ? {} : { reply_to_message_id: msg.message_id };
+  const id = await linkId(link.url);
+  // already here, and still current: its card again, nothing new
+  const old = await db.prepare("SELECT * FROM jobs WHERE id=? OR url=?").bind(id, link.url).first<JobRow>();
+  if (old && !["new", "ready", "skipped", "expired"].includes(old.status)) {
+    const sent = await tg.send(`📌 <i>Already in the bot (${esc(STATUS[old.status] ?? old.status)}):</i>\n\n${TRACKED.includes(old.status) ? trackerCard(old, j) : card(old, j)}`,
+      { ...tg.keyboard(jobKeyboard(old, j)), ...where, ...reply });
+    if (["posted", "approved"].includes(old.status)) await setJob(db, old.id, { msg_id: sent?.result?.message_id ?? null });
+    return;
+  }
+  const page = await adPage(link.url);
+  if (!page) {
+    const host = new URL(link.url).host.replace(/^www\./, "");
+    const asked = await tg.send(
+      `🔗 <b>I can't read that page myself</b> (${esc(host)}${/linkedin/i.test(host) ? " doesn't let bots in" : " needs a browser"}).\n\n` +
+      `<b>Reply to this message with the ad's text</b> (copy it from the page) and I'll add it as a job` +
+      `${link.who ? ` for ${esc(nameOf(j, link.who))}` : ""}.`, { ...where, ...reply });
+    const at = asked?.result?.message_id;
+    if (at) await store.kvSet(`jobs_linkask:${at}`, JSON.stringify({ ...link, id }));
+    return;
+  }
+  await addJobFromAd(env, store, tg, cfg, { ...link, id, page }, msg);
+}
+
+/** The ad as a job: its title and company (from the page, else the AI), matched, posted as a card - even where a rule would leave it out, with a note why. */
+async function addJobFromAd(env: JobsEnv, store: Store, tg: Telegram, cfg: Config,
+  ad: { url: string; who: string | null; id: string; page: AdPage }, msg: any): Promise<void> {
+  const db = env.DB, j = cfg.jobs;
+  const where = await topic(cfg, store, tg);
+  const reply = msg.chat?.type === "private" ? {} : { reply_to_message_id: msg.message_id };
+  let { title, company, place, remote } = ad.page;
+  let text = ad.page.text;
+  if (!title || !company) {
+    const d = JSON.parse(await ai(env.OPENAI_API_KEY, env.FINDS_MODEL || "gpt-5.6-luna", LINK_SYSTEM, text.slice(0, 15000), true) || "{}");
+    if (d.is_job === false) { await tg.send("🤷 That doesn't look like a job ad - nothing added.", { ...where, ...reply }); return; }
+    title ||= String(d.title ?? "").trim().slice(0, 300);
+    company ||= String(d.company ?? "").trim().slice(0, 200);
+    place ||= String(d.place ?? "").trim().slice(0, 200);
+    remote ??= d.remote === true;
+  }
+  if (!title) { await tg.send("🤷 Couldn't find the job's title in it - nothing added.", { ...where, ...reply }); return; }
+  // a whole page: the ad starts where its title does (what comes before is menus and cookie notices)
+  const at = text.indexOf(title);
+  text = (at > 0 ? text.slice(at) : text).slice(0, 6000);
+  const t = now();
+  const host = new URL(ad.url).host.replace(/^www\./, "");
+  const row: JobRow = {
+    id: ad.id, dkey: dedupeKey(company ?? "", title), source: /linkedin/i.test(host) ? "LinkedIn" : host, title, company: company ?? "", place: place ?? "",
+    url: ad.url, remote: remote ? 1 : 0, kind: "", text, status: "posted", why: null, person: null, facts: null, attempts: 0,
+    first_seen: t, posted_at: t, applied_at: null, replied_at: null, reminded: 0, msg_id: null,
+  };
+  const p = await people(store, j);
+  // whose: the one named, else whom the matcher picks (paused people too: someone sent it on purpose)
+  const f = await match(env, j, p, row, text, ad.who ? [ad.who] : ids(j));
+  await aiWorked(store);
+  const notes: string[] = [];
+  let person = ad.who ?? (f.for !== "none" ? f.for : null);
+  if (!person) {
+    person = (await activePeople(store, j))[0] ?? ids(j)[0];
+    notes.push(`🤔 <i>The matcher doesn't see a fit${f.reason ? ` (${esc(f.reason)})` : ""} - posted for ${esc(nameOf(j, person))} anyway, since you sent it.</i>`);
+  }
+  const g = fitsGerman({ person, facts: JSON.stringify(f), text, title }, j, await germanLimits(store, j));
+  if (g.why && g.keep.length < peopleOf(j, person).length)
+    notes.push(`⚠️ <i>Asks for ${esc(g.why.replace(/^needs /, ""))} - more than the /german setting lets through; posted anyway, since you sent it.</i>`);
+  const shown: JobRow = { ...row, person, kind: f.kind, facts: JSON.stringify(f) };
+  await db.prepare(`INSERT OR REPLACE INTO jobs (id,dkey,source,title,company,place,url,remote,kind,text,status,why,person,facts,first_seen,posted_at,attempts,reminded)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .bind(shown.id, shown.dkey, shown.source, shown.title, shown.company, shown.place, shown.url, shown.remote, shown.kind, text,
+      "posted", null, person, shown.facts, t, t, 0, 0).run();
+  await store.kvSet(`jobs_pasted:${shown.id}`, "1");          // the full ad: no asking for it before a letter
+  const sent = await tg.send(`${notes.length ? `${notes.join("\n")}\n\n` : ""}${card(shown, j)}`, { ...tg.keyboard(jobKeyboard(shown, j)), ...where, ...reply });
+  await setJob(db, shown.id, { msg_id: sent?.result?.message_id ?? null });
+}
+
 export async function adReply(env: JobsEnv, store: Store, tg: Telegram, msg: any): Promise<boolean> {
   const to = msg?.reply_to_message?.message_id, text = String(msg?.text ?? "").trim();
   if (!to) return false;
@@ -1543,6 +1686,18 @@ export async function adReply(env: JobsEnv, store: Store, tg: Telegram, msg: any
   if (!cfg?.modules.jobs) return false;
   const db = env.DB, j = cfg.jobs;
   await ensureTable(db);
+  // the ad's text for a link the bot couldn't read: it becomes the job
+  const linkAsk: { url: string; who: string | null; id: string } | null = JSON.parse((await store.kvGet(`jobs_linkask:${to}`)) ?? "null");
+  if (linkAsk) {
+    if (text.length < PASTE_MIN) {
+      await tg.send(`That's only ${text.length} characters. Paste the whole ad text (tasks, requirements, contact) as one reply.`,
+        { ...(await topic(cfg, store, tg)), reply_to_message_id: msg.message_id });
+      return true;
+    }
+    await store.kvSet(`jobs_linkask:${to}`, "null");
+    await addJobFromAd(env, store, tg, cfg, { ...linkAsk, page: { text: text.slice(0, 6000) } }, msg);
+    return true;
+  }
   // a reply to ✏️'s question, from whoever tapped ✏️: what to change in the letter
   // (anyone else's reply, or a reply to the letter itself, is just a comment)
   const change: { id: string; who: string; by?: number | null } | null = JSON.parse((await store.kvGet(`jobs_letterask:${to}`)) ?? "null");

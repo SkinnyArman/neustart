@@ -23,7 +23,7 @@ import { setupActive, setupAnswer, setupButton, setupCommand } from "./wizard.ts
 import { CASUAL_CRON, casualLine, casualSettings, casualStep, setCasual } from "./casual.ts";
 import { EVENTS_CRON, eventsCard, eventsLine, eventsStep, setEvents } from "./events.ts";
 import { nudgeCard, setNudge } from "./nudge.ts";
-import { JOBS_CRON, pastePart, germanCard, ingestJobs, cvCommand, jobButton, jobsBoard, jobsLine, jobsStep, sendTracker, sendTrackerCsv, sendWaitingList, setGerman, skillsCommand, weeklyReport } from "./jobs.ts";
+import { JOBS_CRON, jobLink, pastePart, germanCard, ingestJobs, cvCommand, jobButton, jobsBoard, jobsLine, jobsStep, sendTracker, sendTrackerCsv, sendWaitingList, setGerman, skillsCommand, weeklyReport } from "./jobs.ts";
 import {
   FINDS_CRON, findsKeyboard, findsLine, findsStatus, findsStep, loadFindSettings,
   parseItem, setFindKm, setFindSetting, setItemOn, ITEMS, type ItemKey,
@@ -433,6 +433,10 @@ async function handleUpdate(update: any, env: Env, tg: Telegram, wait?: (p: Prom
       && (await pastePart(env, store, tg, update.message, wait, false))) return;
   if (!update.callback_query && !isCommand && update.message?.text && !update.message.reply_to_message && ours
       && (await pastePart(env, store, tg, update.message, wait, true))) return;
+  // A job's link in the jobs topic (or privately, or /addjob <link>): read the ad, post it as a card.
+  if (!update.callback_query && update.message?.text && !update.message.reply_to_message && ours
+      && (!isCommand || /^\/addjob(@\S+)?(\s|$)/i.test(text))
+      && (await jobLink(env, store, tg, update.message, wait))) return;
 
   // Ordinary group chatter is none of our business. Only commands and button
   // presses are even considered - otherwise the bot would answer every
@@ -920,6 +924,7 @@ function commandMenus(cfg: Config) {
       { command: "jobs", description: "Job stats per person" },
       { command: "waitinglist", description: "Ads saved to apply later" },
       { command: "tracker", description: "Applications and their status" },
+      { command: "addjob", description: "Add a job from its link (or just post the link)" },
       { command: "german", description: "The most German a job may ask for" },
       { command: "nudge", description: "The daily nudge: who, when, on/off" },
       { command: "cv", description: "Send the CVs" },
@@ -957,7 +962,7 @@ function helpLines(cfg: Config) {
   const first = cfg.jobs.people[0]?.id ?? "name";
   const finds = on.finds ? "/finds — bikes, bed, Kommode, carpet & free stuff alerts" : "";
   // the jobs commands as the "/" menu lists them, so a new one can't be missing here
-  const JOB_COMMANDS = ["jobs", "waitinglist", "tracker", "german", "nudge", "cv", "jobreport", "skills"];
+  const JOB_COMMANDS = ["jobs", "waitinglist", "tracker", "addjob", "german", "nudge", "cv", "jobreport", "skills"];
   const jobs = on.jobs ? commandMenus(cfg).owner.filter((c) => JOB_COMMANDS.includes(c.command))
     .map((c) => `/${c.command} — ${c.description.charAt(0).toLowerCase()}${c.description.slice(1)}`).join("\n") : "";
   const casual = [on.casual_jobs ? "/casual — Minijobs: which town, how far around it (anyone in the group)" : "",

@@ -269,6 +269,10 @@
       "description": "Applications and their status"
      },
      {
+      "command": "addjob",
+      "description": "Add a job from its link (or just post the link)"
+     },
+     {
       "command": "german",
       "description": "The most German a job may ask for"
      },
@@ -359,6 +363,10 @@
      {
       "command": "tracker",
       "description": "Applications and their status"
+     },
+     {
+      "command": "addjob",
+      "description": "Add a job from its link (or just post the link)"
      },
      {
       "command": "german",
@@ -456,6 +464,10 @@
      {
       "command": "tracker",
       "description": "Applications and their status"
+     },
+     {
+      "command": "addjob",
+      "description": "Add a job from its link (or just post the link)"
      },
      {
       "command": "german",
@@ -6718,7 +6730,7 @@
    "method": "POST",
    "body": {
     "chat_id": "-1001234567890",
-    "text": "/start — start it (also un-pauses)\n/status — is it running\n/review — decide on ads you haven't answered\n/pause [2h] — stop the WG search\n/scan — check now\n/more [n] — send more now\n/filters — which ads qualify\n/settings — timing\n/stats — totals\n/retry — re-draft failed\n/finds — bikes, bed, Kommode, carpet & free stuff alerts (anyone in the group)\n/jobs — job stats per person\n/waitinglist — ads saved to apply later\n/tracker — applications and their status\n/german — the most German a job may ask for\n/nudge — the daily nudge: who, when, on/off\n/cv — send the CVs\n/jobreport — jobs report: matches, answers, what to learn\n/skills — skills list, e.g. /skills diba + Power BI\n/casual — Minijobs: which town, how far around it (anyone in the group)",
+    "text": "/start — start it (also un-pauses)\n/status — is it running\n/review — decide on ads you haven't answered\n/pause [2h] — stop the WG search\n/scan — check now\n/more [n] — send more now\n/filters — which ads qualify\n/settings — timing\n/stats — totals\n/retry — re-draft failed\n/finds — bikes, bed, Kommode, carpet & free stuff alerts (anyone in the group)\n/jobs — job stats per person\n/waitinglist — ads saved to apply later\n/tracker — applications and their status\n/addjob — add a job from its link (or just post the link)\n/german — the most German a job may ask for\n/nudge — the daily nudge: who, when, on/off\n/cv — send the CVs\n/jobreport — jobs report: matches, answers, what to learn\n/skills — skills list, e.g. /skills diba + Power BI\n/casual — Minijobs: which town, how far around it (anyone in the group)",
     "parse_mode": "HTML",
     "disable_web_page_preview": true,
     "message_thread_id": 597
@@ -9765,6 +9777,10 @@
       "description": "Applications and their status"
      },
      {
+      "command": "addjob",
+      "description": "Add a job from its link (or just post the link)"
+     },
+     {
       "command": "german",
       "description": "The most German a job may ask for"
      },
@@ -9855,6 +9871,10 @@
      {
       "command": "tracker",
       "description": "Applications and their status"
+     },
+     {
+      "command": "addjob",
+      "description": "Add a job from its link (or just post the link)"
      },
      {
       "command": "german",
@@ -9952,6 +9972,10 @@
      {
       "command": "tracker",
       "description": "Applications and their status"
+     },
+     {
+      "command": "addjob",
+      "description": "Add a job from its link (or just post the link)"
      },
      {
       "command": "german",
@@ -11428,6 +11452,10 @@
       "description": "Applications and their status"
      },
      {
+      "command": "addjob",
+      "description": "Add a job from its link (or just post the link)"
+     },
+     {
       "command": "german",
       "description": "The most German a job may ask for"
      },
@@ -11518,6 +11546,10 @@
      {
       "command": "tracker",
       "description": "Applications and their status"
+     },
+     {
+      "command": "addjob",
+      "description": "Add a job from its link (or just post the link)"
      },
      {
       "command": "german",
@@ -11615,6 +11647,10 @@
      {
       "command": "tracker",
       "description": "Applications and their status"
+     },
+     {
+      "command": "addjob",
+      "description": "Add a job from its link (or just post the link)"
      },
      {
       "command": "german",
@@ -13875,7 +13911,7 @@
    },
    {
     "k": "commands_sent",
-    "v": "[[{\"command\":\"jobs\",\"description\":\"Job stats per person\"},{\"command\":\"waitinglist\",\"description\":\"Ads saved to apply later\"},{\"command\":\"tracker\",\"description\":\"Applications and their status\"},{\"command\":\"german\",\"description\":\"The most German a job may ask for\"},{\"command\":\"nudge\",\"description\":\"The daily nudge: who, when, on/off\"},{\"command\":\"cv\",\"description\":\"Send the CVs\"},{\"command\":\"jobreport\",\"description\":\"Jobs report: matches, answers, what to learn\"},{\"command\":\"skills\",\"description\":\"Skills list, e.g. /skills diba + Power BI\"},{\"command\":\"finds\",\"description\":\"Bike, bed, Kommode, carpet & free stuff alerts\"},{\"command\":\"casual\",\"description\":\"Minijobs: which town, how far around it\"}],[{\"command\":\"status\",\"description\":\"Is it running\"},{\"command\":\"review\",\"description\":\"Decide on WG ads you haven't answered\"},{\"command\":\"scan\",\"description\":\"Check for WG ads now\"},{\"command\":\"more\",\"description\":\"Send more WG ads now\"},{\"command\":\"pause\",\"description\":\"Stop the WG search, e.g. /pause 2h\"},{\"command\":\"start\",\"description\":\"Start (also un-pauses)\"},{\"command\":\"filters\",\"description\":\"Which WG ads qualify\"},{\"command\":\"settings\",\"description\":\"Timing\"},{\"command\":\"stats\",\"description\":\"Totals\"},{\"command\":\"retry\",\"description\":\"Re-draft failed replies\"},{\"command\":\"jobs\",\"description\":\"Job stats per person\"},{\"command\":\"waitinglist\",\"description\":\"Ads saved to apply later\"},{\"command\":\"tracker\",\"description\":\"Applications and their status\"},{\"command\":\"german\",\"description\":\"The most German a job may ask for\"},{\"command\":\"nudge\",\"description\":\"The daily nudge: who, when, on/off\"},{\"command\":\"cv\",\"description\":\"Send the CVs\"},{\"command\":\"jobreport\",\"description\":\"Jobs report: matches, answers, what to learn\"},{\"command\":\"skills\",\"description\":\"Skills list, e.g. /skills diba + Power BI\"},{\"command\":\"finds\",\"description\":\"Bike, bed, Kommode, carpet & free stuff alerts\"},{\"command\":\"casual\",\"description\":\"Minijobs: which town, how far around it\"},{\"command\":\"help\",\"description\":\"All commands\"}]]"
+    "v": "[[{\"command\":\"jobs\",\"description\":\"Job stats per person\"},{\"command\":\"waitinglist\",\"description\":\"Ads saved to apply later\"},{\"command\":\"tracker\",\"description\":\"Applications and their status\"},{\"command\":\"addjob\",\"description\":\"Add a job from its link (or just post the link)\"},{\"command\":\"german\",\"description\":\"The most German a job may ask for\"},{\"command\":\"nudge\",\"description\":\"The daily nudge: who, when, on/off\"},{\"command\":\"cv\",\"description\":\"Send the CVs\"},{\"command\":\"jobreport\",\"description\":\"Jobs report: matches, answers, what to learn\"},{\"command\":\"skills\",\"description\":\"Skills list, e.g. /skills diba + Power BI\"},{\"command\":\"finds\",\"description\":\"Bike, bed, Kommode, carpet & free stuff alerts\"},{\"command\":\"casual\",\"description\":\"Minijobs: which town, how far around it\"}],[{\"command\":\"status\",\"description\":\"Is it running\"},{\"command\":\"review\",\"description\":\"Decide on WG ads you haven't answered\"},{\"command\":\"scan\",\"description\":\"Check for WG ads now\"},{\"command\":\"more\",\"description\":\"Send more WG ads now\"},{\"command\":\"pause\",\"description\":\"Stop the WG search, e.g. /pause 2h\"},{\"command\":\"start\",\"description\":\"Start (also un-pauses)\"},{\"command\":\"filters\",\"description\":\"Which WG ads qualify\"},{\"command\":\"settings\",\"description\":\"Timing\"},{\"command\":\"stats\",\"description\":\"Totals\"},{\"command\":\"retry\",\"description\":\"Re-draft failed replies\"},{\"command\":\"jobs\",\"description\":\"Job stats per person\"},{\"command\":\"waitinglist\",\"description\":\"Ads saved to apply later\"},{\"command\":\"tracker\",\"description\":\"Applications and their status\"},{\"command\":\"addjob\",\"description\":\"Add a job from its link (or just post the link)\"},{\"command\":\"german\",\"description\":\"The most German a job may ask for\"},{\"command\":\"nudge\",\"description\":\"The daily nudge: who, when, on/off\"},{\"command\":\"cv\",\"description\":\"Send the CVs\"},{\"command\":\"jobreport\",\"description\":\"Jobs report: matches, answers, what to learn\"},{\"command\":\"skills\",\"description\":\"Skills list, e.g. /skills diba + Power BI\"},{\"command\":\"finds\",\"description\":\"Bike, bed, Kommode, carpet & free stuff alerts\"},{\"command\":\"casual\",\"description\":\"Minijobs: which town, how far around it\"},{\"command\":\"help\",\"description\":\"All commands\"}]]"
    },
    {
     "k": "cookies",
@@ -14935,7 +14971,7 @@
    },
    {
     "k": "commands_sent",
-    "v": "[[{\"command\":\"jobs\",\"description\":\"Job stats per person\"},{\"command\":\"waitinglist\",\"description\":\"Ads saved to apply later\"},{\"command\":\"tracker\",\"description\":\"Applications and their status\"},{\"command\":\"german\",\"description\":\"The most German a job may ask for\"},{\"command\":\"nudge\",\"description\":\"The daily nudge: who, when, on/off\"},{\"command\":\"cv\",\"description\":\"Send the CVs\"},{\"command\":\"jobreport\",\"description\":\"Jobs report: matches, answers, what to learn\"},{\"command\":\"skills\",\"description\":\"Skills list, e.g. /skills diba + Power BI\"},{\"command\":\"finds\",\"description\":\"Bike, bed, Kommode, carpet & free stuff alerts\"},{\"command\":\"casual\",\"description\":\"Minijobs: which town, how far around it\"}],[{\"command\":\"status\",\"description\":\"Is it running\"},{\"command\":\"review\",\"description\":\"Decide on WG ads you haven't answered\"},{\"command\":\"scan\",\"description\":\"Check for WG ads now\"},{\"command\":\"more\",\"description\":\"Send more WG ads now\"},{\"command\":\"pause\",\"description\":\"Stop the WG search, e.g. /pause 2h\"},{\"command\":\"start\",\"description\":\"Start (also un-pauses)\"},{\"command\":\"filters\",\"description\":\"Which WG ads qualify\"},{\"command\":\"settings\",\"description\":\"Timing\"},{\"command\":\"stats\",\"description\":\"Totals\"},{\"command\":\"retry\",\"description\":\"Re-draft failed replies\"},{\"command\":\"jobs\",\"description\":\"Job stats per person\"},{\"command\":\"waitinglist\",\"description\":\"Ads saved to apply later\"},{\"command\":\"tracker\",\"description\":\"Applications and their status\"},{\"command\":\"german\",\"description\":\"The most German a job may ask for\"},{\"command\":\"nudge\",\"description\":\"The daily nudge: who, when, on/off\"},{\"command\":\"cv\",\"description\":\"Send the CVs\"},{\"command\":\"jobreport\",\"description\":\"Jobs report: matches, answers, what to learn\"},{\"command\":\"skills\",\"description\":\"Skills list, e.g. /skills diba + Power BI\"},{\"command\":\"finds\",\"description\":\"Bike, bed, Kommode, carpet & free stuff alerts\"},{\"command\":\"casual\",\"description\":\"Minijobs: which town, how far around it\"},{\"command\":\"help\",\"description\":\"All commands\"}]]"
+    "v": "[[{\"command\":\"jobs\",\"description\":\"Job stats per person\"},{\"command\":\"waitinglist\",\"description\":\"Ads saved to apply later\"},{\"command\":\"tracker\",\"description\":\"Applications and their status\"},{\"command\":\"addjob\",\"description\":\"Add a job from its link (or just post the link)\"},{\"command\":\"german\",\"description\":\"The most German a job may ask for\"},{\"command\":\"nudge\",\"description\":\"The daily nudge: who, when, on/off\"},{\"command\":\"cv\",\"description\":\"Send the CVs\"},{\"command\":\"jobreport\",\"description\":\"Jobs report: matches, answers, what to learn\"},{\"command\":\"skills\",\"description\":\"Skills list, e.g. /skills diba + Power BI\"},{\"command\":\"finds\",\"description\":\"Bike, bed, Kommode, carpet & free stuff alerts\"},{\"command\":\"casual\",\"description\":\"Minijobs: which town, how far around it\"}],[{\"command\":\"status\",\"description\":\"Is it running\"},{\"command\":\"review\",\"description\":\"Decide on WG ads you haven't answered\"},{\"command\":\"scan\",\"description\":\"Check for WG ads now\"},{\"command\":\"more\",\"description\":\"Send more WG ads now\"},{\"command\":\"pause\",\"description\":\"Stop the WG search, e.g. /pause 2h\"},{\"command\":\"start\",\"description\":\"Start (also un-pauses)\"},{\"command\":\"filters\",\"description\":\"Which WG ads qualify\"},{\"command\":\"settings\",\"description\":\"Timing\"},{\"command\":\"stats\",\"description\":\"Totals\"},{\"command\":\"retry\",\"description\":\"Re-draft failed replies\"},{\"command\":\"jobs\",\"description\":\"Job stats per person\"},{\"command\":\"waitinglist\",\"description\":\"Ads saved to apply later\"},{\"command\":\"tracker\",\"description\":\"Applications and their status\"},{\"command\":\"addjob\",\"description\":\"Add a job from its link (or just post the link)\"},{\"command\":\"german\",\"description\":\"The most German a job may ask for\"},{\"command\":\"nudge\",\"description\":\"The daily nudge: who, when, on/off\"},{\"command\":\"cv\",\"description\":\"Send the CVs\"},{\"command\":\"jobreport\",\"description\":\"Jobs report: matches, answers, what to learn\"},{\"command\":\"skills\",\"description\":\"Skills list, e.g. /skills diba + Power BI\"},{\"command\":\"finds\",\"description\":\"Bike, bed, Kommode, carpet & free stuff alerts\"},{\"command\":\"casual\",\"description\":\"Minijobs: which town, how far around it\"},{\"command\":\"help\",\"description\":\"All commands\"}]]"
    },
    {
     "k": "cookies",
@@ -15885,7 +15921,7 @@
    },
    {
     "k": "commands_sent",
-    "v": "[[{\"command\":\"jobs\",\"description\":\"Job stats per person\"},{\"command\":\"waitinglist\",\"description\":\"Ads saved to apply later\"},{\"command\":\"tracker\",\"description\":\"Applications and their status\"},{\"command\":\"german\",\"description\":\"The most German a job may ask for\"},{\"command\":\"nudge\",\"description\":\"The daily nudge: who, when, on/off\"},{\"command\":\"cv\",\"description\":\"Send the CVs\"},{\"command\":\"jobreport\",\"description\":\"Jobs report: matches, answers, what to learn\"},{\"command\":\"skills\",\"description\":\"Skills list, e.g. /skills diba + Power BI\"},{\"command\":\"finds\",\"description\":\"Bike, bed, Kommode, carpet & free stuff alerts\"},{\"command\":\"casual\",\"description\":\"Minijobs: which town, how far around it\"}],[{\"command\":\"status\",\"description\":\"Is it running\"},{\"command\":\"review\",\"description\":\"Decide on WG ads you haven't answered\"},{\"command\":\"scan\",\"description\":\"Check for WG ads now\"},{\"command\":\"more\",\"description\":\"Send more WG ads now\"},{\"command\":\"pause\",\"description\":\"Stop the WG search, e.g. /pause 2h\"},{\"command\":\"start\",\"description\":\"Start (also un-pauses)\"},{\"command\":\"filters\",\"description\":\"Which WG ads qualify\"},{\"command\":\"settings\",\"description\":\"Timing\"},{\"command\":\"stats\",\"description\":\"Totals\"},{\"command\":\"retry\",\"description\":\"Re-draft failed replies\"},{\"command\":\"jobs\",\"description\":\"Job stats per person\"},{\"command\":\"waitinglist\",\"description\":\"Ads saved to apply later\"},{\"command\":\"tracker\",\"description\":\"Applications and their status\"},{\"command\":\"german\",\"description\":\"The most German a job may ask for\"},{\"command\":\"nudge\",\"description\":\"The daily nudge: who, when, on/off\"},{\"command\":\"cv\",\"description\":\"Send the CVs\"},{\"command\":\"jobreport\",\"description\":\"Jobs report: matches, answers, what to learn\"},{\"command\":\"skills\",\"description\":\"Skills list, e.g. /skills diba + Power BI\"},{\"command\":\"finds\",\"description\":\"Bike, bed, Kommode, carpet & free stuff alerts\"},{\"command\":\"casual\",\"description\":\"Minijobs: which town, how far around it\"},{\"command\":\"help\",\"description\":\"All commands\"}]]"
+    "v": "[[{\"command\":\"jobs\",\"description\":\"Job stats per person\"},{\"command\":\"waitinglist\",\"description\":\"Ads saved to apply later\"},{\"command\":\"tracker\",\"description\":\"Applications and their status\"},{\"command\":\"addjob\",\"description\":\"Add a job from its link (or just post the link)\"},{\"command\":\"german\",\"description\":\"The most German a job may ask for\"},{\"command\":\"nudge\",\"description\":\"The daily nudge: who, when, on/off\"},{\"command\":\"cv\",\"description\":\"Send the CVs\"},{\"command\":\"jobreport\",\"description\":\"Jobs report: matches, answers, what to learn\"},{\"command\":\"skills\",\"description\":\"Skills list, e.g. /skills diba + Power BI\"},{\"command\":\"finds\",\"description\":\"Bike, bed, Kommode, carpet & free stuff alerts\"},{\"command\":\"casual\",\"description\":\"Minijobs: which town, how far around it\"}],[{\"command\":\"status\",\"description\":\"Is it running\"},{\"command\":\"review\",\"description\":\"Decide on WG ads you haven't answered\"},{\"command\":\"scan\",\"description\":\"Check for WG ads now\"},{\"command\":\"more\",\"description\":\"Send more WG ads now\"},{\"command\":\"pause\",\"description\":\"Stop the WG search, e.g. /pause 2h\"},{\"command\":\"start\",\"description\":\"Start (also un-pauses)\"},{\"command\":\"filters\",\"description\":\"Which WG ads qualify\"},{\"command\":\"settings\",\"description\":\"Timing\"},{\"command\":\"stats\",\"description\":\"Totals\"},{\"command\":\"retry\",\"description\":\"Re-draft failed replies\"},{\"command\":\"jobs\",\"description\":\"Job stats per person\"},{\"command\":\"waitinglist\",\"description\":\"Ads saved to apply later\"},{\"command\":\"tracker\",\"description\":\"Applications and their status\"},{\"command\":\"addjob\",\"description\":\"Add a job from its link (or just post the link)\"},{\"command\":\"german\",\"description\":\"The most German a job may ask for\"},{\"command\":\"nudge\",\"description\":\"The daily nudge: who, when, on/off\"},{\"command\":\"cv\",\"description\":\"Send the CVs\"},{\"command\":\"jobreport\",\"description\":\"Jobs report: matches, answers, what to learn\"},{\"command\":\"skills\",\"description\":\"Skills list, e.g. /skills diba + Power BI\"},{\"command\":\"finds\",\"description\":\"Bike, bed, Kommode, carpet & free stuff alerts\"},{\"command\":\"casual\",\"description\":\"Minijobs: which town, how far around it\"},{\"command\":\"help\",\"description\":\"All commands\"}]]"
    },
    {
     "k": "cookies",

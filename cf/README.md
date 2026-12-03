@@ -219,6 +219,15 @@ where each application stands, `/skills <id> + Power BI` keeps the skills list
 current (changes are kept in D1 and win over the config), `/jobreport` (and every Monday) shows what gets answers, what's due
 and the one skill most asked for. Open to everyone in the group.
 
+A job found elsewhere: post its link in the jobs topic (or `/addjob <link>`;
+a name with it, like `arman https://…`, says whose it is). The bot reads the
+ad from the page - the schema.org JobPosting most job sites embed, else the
+page's text through the cheap model - matches it and posts its card, with
+every button. It's posted even where a rule would leave it out (a note says
+which); the same link again shows its card. LinkedIn refuses Cloudflare, so
+for a LinkedIn link it asks for the ad's text as a reply. A message with a
+link and other words is left alone.
+
 📄 CV (needs a base CV, see `npm run cv`): a one-page PDF of the person's CV
 for that job. The cheap model lists what the ad asks for that the CV doesn't
 show, and the bot asks once per skill - never used · basics · used it - and

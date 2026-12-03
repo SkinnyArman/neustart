@@ -71,6 +71,11 @@ globalThis.fetch = async (url, init = {}) => {
       net.letters.push({ model: body.model, sys: body.messages[0].content, user, json: body.response_format?.type });
       return Response.json({ choices: [{ message: { content: JSON.stringify(net.letter ?? LETTER) } }] });
     }
+    // a job from a link: what the page is (net.linkAd: what the "AI" reads from it)
+    if (/You read the text of a web page that should be a job ad/.test(body.messages[0].content)) {
+      net.linkCalls = (net.linkCalls ?? 0) + 1;
+      return Response.json({ choices: [{ message: { content: JSON.stringify(net.linkAd ?? { is_job: true, title: "Frontend Developer React", company: "Plain GmbH", place: "Berlin", remote: false }) } }] });
+    }
     // 📄 a CV for a job: the gaps, then the tailored version (net.cvTailor: what the "AI" returns)
     if (/You compare a job ad with a CV/.test(body.messages[0].content)) {
       net.cvCalls = (net.cvCalls ?? []).concat({ model: body.model, kind: "gaps" });
@@ -570,7 +575,7 @@ await ok('the "/" menu: shared commands for the group, all of them for the owner
   const c = net.tg.filter((x) => x.method === "setMyCommands");
   assert.equal(c.length, 3);
   const group = c.find((x) => x.body.scope.type === "chat" && x.body.scope.chat_id === "-100");
-  assert.deepEqual(group.body.commands.map((x) => x.command), ["jobs", "waitinglist", "tracker", "german", "nudge", "cv", "jobreport", "skills", "finds", "casual"]);
+  assert.deepEqual(group.body.commands.map((x) => x.command), ["jobs", "waitinglist", "tracker", "addjob", "german", "nudge", "cv", "jobreport", "skills", "finds", "casual"]);
   const mine = c.find((x) => x.body.scope.type === "chat_member");
   assert.equal(mine.body.scope.user_id, 1000001);
   assert.ok(mine.body.commands.some((x) => x.command === "review") && mine.body.commands.some((x) => x.command === "jobs"));
@@ -1291,6 +1296,88 @@ console.log("\n17. a long waiting list: pages of ten in the same message");
     assert.match(net.tg.find((x) => x.method === "answerCallbackQuery").body.text, /Not on the waiting list any more/);
     assert.ok(!net.tg.some((x) => x.method === "sendMessage"));
   });
+}
+
+console.log("\n18. a job from its link: read from the page, posted as a card");
+{
+  const [DBl, stl, El] = await fresh();
+  await J.jobsStep(El, stl, tg);                                  // makes the table
+  await stl.kvSet("jobs_german:diba", "b2");
+  const LD = { "@context": "https://schema.org", "@type": "JobPosting", title: "Werkstudent Data Analyst (m/w/d)",
+    hiringOrganization: { "@type": "Organization", name: "Link GmbH" }, jobLocation: { "@type": "Place", address: { addressLocality: "Berlin" } },
+    description: "<p>Aufgaben: Dashboards mit SQL und Python bauen.</p>".repeat(12) + "<p>Deutsch auf C1-Niveau</p>" };
+  const f0 = globalThis.fetch, pages = [];
+  globalThis.fetch = async (u, i) => {
+    u = String(u);
+    if (u.startsWith("https://jobs.example.com/")) { pages.push(u); return new Response(`<html><head><script type="application/ld+json">${JSON.stringify(LD)}</script></head><body>Menü</body></html>`, { headers: { "content-type": "text/html" } }); }
+    if (u.startsWith("https://plain.example.com/")) { pages.push(u); return new Response(`<html><body><h1>Frontend Developer React</h1><p>${"Wir bauen Web-Apps mit React und TypeScript. ".repeat(20)}</p></body></html>`, { headers: { "content-type": "text/html" } }); }
+    if (/linkedin\.com/.test(u)) throw new Error("the Worker must not fetch LinkedIn");
+    return f0(u, i);
+  };
+  let n = 7000;
+  const post = async (body) => { net.tg = []; await worker.fetch(new Request("https://w/", { method: "POST",
+    headers: { "X-Telegram-Bot-Api-Secret-Token": "s", "Content-Type": "application/json" }, body: JSON.stringify(body) }), El); return net.tg; };
+  const say = (text, extra = {}) => post({ message: { message_id: ++n, text, from: { id: 555 }, chat: { id: -100, type: "supergroup" },
+    message_thread_id: 965, is_topic_message: true, ...extra } });
+  const count = () => DBl.raw.prepare("SELECT COUNT(*) n FROM jobs").get().n;
+
+  let c = await say("https://jobs.example.com/job/42?utm_source=linkedin");
+  const cardMsg = c.find((x) => x.method === "sendMessage");
+  const id = await J.linkId("https://jobs.example.com/job/42?utm_source=linkedin");
+  await ok("a link in the jobs topic: the ad read from the page's JobPosting, matched, posted as a card under the link", () => {
+    const r = row(DBl, id);
+    assert.deepEqual([r.status, r.person, r.title, r.company, r.place, r.source], ["posted", "diba", "Werkstudent Data Analyst (m/w/d)", "Link GmbH", "Berlin", "jobs.example.com"]);
+    assert.match(r.text, /Dashboards mit SQL und Python/); assert.ok(!/Menü/.test(r.text), "the description, not the page around it");
+    assert.ok(!net.linkCalls, "no AI needed to read the page");
+    assert.match(cardMsg.body.text, /Werkstudent Data Analyst/); assert.equal(cardMsg.body.reply_to_message_id, n);
+    assert.deepEqual(cardMsg.body.reply_markup.inline_keyboard[0].map((b) => b.text), ["✍️ Cover letter", "📄 CV"]);
+    assert.equal(r.msg_id, msgId);
+  });
+  await ok("…posted even though it asks for more German than her limit, with a note saying so", () => {
+    assert.match(cardMsg.body.text, /^⚠️ <i>Asks for German C1 - more than the \/german setting lets through; posted anyway, since you sent it\.<\/i>/);
+  });
+  await ok("…and the full ad is known: ✍️ won't ask for it", async () => assert.equal(await stl.kvGet(`jobs_pasted:${id}`), "1"));
+
+  const rows = count();
+  c = await say("https://jobs.example.com/job/42");
+  await ok("the same link again: 'already in the bot', its card again, nothing new", () => {
+    assert.match(c.find((x) => x.method === "sendMessage").body.text, /^📌 <i>Already in the bot/);
+    assert.equal(count(), rows);
+  });
+
+  c = await say("Arman: https://plain.example.com/stellen/frontend");
+  await ok("a name with the link: for that person; a page without a JobPosting read by the cheap model", () => {
+    const r = DBl.raw.prepare("SELECT * FROM jobs WHERE source='plain.example.com'").get();
+    assert.deepEqual([r.person, r.title, r.company], ["arman", "Frontend Developer React", "Plain GmbH"]);
+    assert.equal(net.linkCalls, 1);
+    assert.match(c.find((x) => x.method === "sendMessage").body.text, /Frontend Developer React/);
+  });
+
+  for (const [what, msg] of [["a message about a link", ["schaut mal https://jobs.example.com/job/99 krass"]], ["a link in another topic", ["https://jobs.example.com/job/98", { message_thread_id: 111 }]]]) {
+    const before = count();
+    c = await say(...msg);
+    await ok(`${what}: left alone`, () => { assert.equal(c.length, 0); assert.equal(count(), before); });
+  }
+
+  c = await say("https://www.linkedin.com/jobs/view/4493773499/");
+  const ask = c.find((x) => x.method === "sendMessage");
+  await ok("a LinkedIn link: not fetched (LinkedIn refuses Cloudflare) - it asks for the ad's text as a reply", () => {
+    assert.match(ask.body.text, /I can't read that page myself<\/b> \(linkedin\.com doesn't let bots in\)[\s\S]*Reply to this message with the ad's text/);
+    assert.ok(!pages.some((u) => /linkedin\.com/.test(u)));
+  });
+  const askId = msgId;
+  net.linkAd = { is_job: true, title: "Werkstudent (w/m/d) Data Science", company: "Siemens Energy", place: "Berlin", remote: false };
+  c = await post({ message: { message_id: ++n, text: "Werkstudent Data Science bei Siemens Energy in Berlin. ".repeat(10) + "Aufgaben: Python, SQL, Dashboards.",
+    from: { id: 555 }, chat: { id: -100, type: "supergroup" }, message_thread_id: 965, is_topic_message: true,
+    reply_to_message: { message_id: askId, from: { id: 42, is_bot: true } } } });
+  await ok("…the ad pasted as the reply: the job under LinkedIn's own id, posted as a card", () => {
+    const r = row(DBl, "li:4493773499");
+    assert.deepEqual([r.status, r.source, r.title, r.company], ["posted", "LinkedIn", "Werkstudent (w/m/d) Data Science", "Siemens Energy"]);
+    assert.ok(c.some((x) => x.method === "sendMessage" && /Werkstudent \(w\/m\/d\) Data Science/.test(x.body.text)));
+  });
+  c = await say("/addjob");
+  await ok("/addjob without a link: says how", () => assert.match(c.find((x) => x.method === "sendMessage").body.text, /Send it as <code>\/addjob https:\/\/…<\/code>/));
+  globalThis.fetch = f0;
 }
 
 console.log(`\nall ${pass} jobs checks passed`);
