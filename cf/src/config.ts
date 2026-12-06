@@ -39,6 +39,8 @@ export interface Person {
   city: string;           // the letter's place and date line
   /** Other cities to say for jobs in or near them: a job in one of the towns gets that city on its CV and letter. */
   local: { place: string; towns: string[] }[];
+  /** Their Telegram account: the numeric user id or @username, so what they ask for shows their own (/waitinglist). */
+  telegram: string;
 }
 
 export interface City { name: string; radius_km: number }
@@ -207,6 +209,7 @@ export function normalize(raw: unknown): Config {
       local: p.local && typeof p.local === "object" && !Array.isArray(p.local)
         ? Object.entries(p.local).map(([place, towns]) => ({ place: str(place), towns: [...new Set([str(place), ...list(towns)])].filter(Boolean) })).filter((l) => l.place)
         : [],
+      telegram: str(p.telegram).trim(),
       languages: [...new Set(["german", "english", ...list(p.languages).map((l) => l.toLowerCase())])],
     });
   });

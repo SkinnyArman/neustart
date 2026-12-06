@@ -228,6 +228,10 @@ which); the same link again shows its card. LinkedIn refuses Cloudflare, so
 for a LinkedIn link it asks for the ad's text as a reply. A message with a
 link and other words is left alone.
 
+With `telegram:` (their @username or user id) on a person, `/waitinglist`
+and the board's 🔖 button show whoever asks their own list, with a button for
+everyone's; everyone's list says on each line whose ad it is.
+
 A person can live in one city and apply near another: `local: { Cottbus:
 [Cottbus, Spremberg, …] }` makes a job in one of those towns say Cottbus on
 its CV and cover letter (letterhead, place and date, what the AI is told),

@@ -23,7 +23,7 @@ import { setupActive, setupAnswer, setupButton, setupCommand } from "./wizard.ts
 import { CASUAL_CRON, casualLine, casualSettings, casualStep, setCasual } from "./casual.ts";
 import { EVENTS_CRON, eventsCard, eventsLine, eventsStep, setEvents } from "./events.ts";
 import { nudgeCard, setNudge } from "./nudge.ts";
-import { JOBS_CRON, jobLink, pastePart, germanCard, ingestJobs, cvCommand, jobButton, jobsBoard, jobsLine, jobsStep, sendTracker, sendTrackerCsv, sendWaitingList, setGerman, skillsCommand, weeklyReport } from "./jobs.ts";
+import { JOBS_CRON, jobLink, pastePart, personOfUser, germanCard, ingestJobs, cvCommand, jobButton, jobsBoard, jobsLine, jobsStep, sendTracker, sendTrackerCsv, sendWaitingList, setGerman, skillsCommand, weeklyReport } from "./jobs.ts";
 import {
   FINDS_CRON, findsKeyboard, findsLine, findsStatus, findsStep, loadFindSettings,
   parseItem, setFindKm, setFindSetting, setItemOn, ITEMS, type ItemKey,
@@ -487,7 +487,9 @@ async function handleUpdate(update: any, env: Env, tg: Telegram, wait?: (p: Prom
       const cfg = await loadConfig(store);
       if (!cfg?.modules.jobs) { await tg.send(cfg ? "💼 Jobs are switched off in the config." : NO_CONFIG, sameTopic(update.message), chatId); return; }
       if (/tracker/i.test(jobCmd![1]) && /^(csv|excel|xlsx)$/i.test(a[0] ?? "")) await sendTrackerCsv(env.DB, store, tg, cfg);
-      else await (/tracker/i.test(jobCmd![1]) ? sendTracker : sendWaitingList)(env.DB, store, tg, cfg);
+      else if (/tracker/i.test(jobCmd![1])) await sendTracker(env.DB, store, tg, cfg);
+      // whoever asks gets their own list (when the config knows their Telegram account), with a button for everyone's
+      else await sendWaitingList(env.DB, store, tg, cfg, 0, undefined, personOfUser(cfg.jobs, update.message?.from));
       return;
     }
     if (/^jobs$/i.test(jobCmd![1])) {

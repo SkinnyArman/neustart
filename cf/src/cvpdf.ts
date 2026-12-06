@@ -15,10 +15,13 @@ export interface CvVersion {
   title?: string; doctitle?: string;
   h?: { profile?: string; work?: string; projects?: string; edu?: string; skills?: string; langs?: string };
   profile?: string; jobs?: CvEntry[]; projects?: CvEntry[]; edu?: CvEntry[];
+  /** the sections' order, e.g. ["profile", "projects", "work"]; the rest follow in the usual one */
+  order?: string[];
   skills?: [string, string][]; langs?: [string, string][];
 }
 export interface CvContact { place?: string; email?: string; phone?: string; github?: string; linkedin?: string }
-export interface CvBase { name: string; contact?: CvContact; versions: Record<string, CvVersion> }
+/** file_name: the name in the PDFs' file names, if not the full one ("Diba Feiznia" for Lebenslauf_Diba_Feiznia_….pdf) */
+export interface CvBase { name: string; file_name?: string; contact?: CvContact; versions: Record<string, CvVersion> }
 
 // ---------------------------------------------------------------- the font
 type Style = "Regular" | "Bold" | "Italic";
@@ -177,22 +180,29 @@ export function cvPdf(base: CvBase, v: CvVersion, lang = "de", measure = false):
   });
 
   const h = v.h ?? {};
-  if (v.profile) { heading(h.profile ?? "Profile"); lines(wrap(rich(v.profile), RIGHT - LEFT), LEFT); }
-  if (v.jobs?.length) { heading(h.work ?? "Work Experience"); entries(v.jobs); }
-  if (v.projects?.length) { heading(h.projects ?? "Projects"); entries(v.projects); }
-  if (v.edu?.length) { heading(h.edu ?? "Education"); entries(v.edu); }
-  if (v.skills?.length) {
-    heading(h.skills ?? "Skills");
-    v.skills.forEach(([k, s], i) => {
-      const label: Run = { text: `${k} `, style: "Bold", size: BODY };
-      lines(wrap([label, ...rich(s)], RIGHT - LEFT), LEFT, i === 0 ? PITCH : 15.35);
-    });
-  }
-  if (v.langs?.length) {
-    heading(h.langs ?? "Languages");
-    lines(wrap(v.langs.flatMap(([k, s], i) => [{ text: `${k} `, style: "Bold" as Style, size: BODY },
-      { text: s + (i < v.langs!.length - 1 ? ", " : ""), style: "Regular" as Style, size: BODY }]), RIGHT - LEFT), LEFT);
-  }
+  const SECTIONS: Record<string, () => void> = {
+    profile: () => { if (v.profile) { heading(h.profile ?? "Profile"); lines(wrap(rich(v.profile), RIGHT - LEFT), LEFT); } },
+    work: () => { if (v.jobs?.length) { heading(h.work ?? "Work Experience"); entries(v.jobs); } },
+    projects: () => { if (v.projects?.length) { heading(h.projects ?? "Projects"); entries(v.projects); } },
+    edu: () => { if (v.edu?.length) { heading(h.edu ?? "Education"); entries(v.edu); } },
+    skills: () => {
+      if (!v.skills?.length) return;
+      heading(h.skills ?? "Skills");
+      v.skills.forEach(([k, s], i) => {
+        const label: Run = { text: `${k} `, style: "Bold", size: BODY };
+        lines(wrap([label, ...rich(s)], RIGHT - LEFT), LEFT, i === 0 ? PITCH : 15.35);
+      });
+    },
+    langs: () => {
+      if (!v.langs?.length) return;
+      heading(h.langs ?? "Languages");
+      lines(wrap(v.langs.flatMap(([k, s], i) => [{ text: `${k} `, style: "Bold" as Style, size: BODY },
+        { text: s + (i < v.langs!.length - 1 ? ", " : ""), style: "Regular" as Style, size: BODY }]), RIGHT - LEFT), LEFT);
+    },
+  };
+  // the sections in the version's own order (e.g. projects before work), the rest after it in the usual one
+  const order = [...new Set([...(v.order ?? []).filter((k) => k in SECTIONS), ...Object.keys(SECTIONS)])];
+  for (const k of order) SECTIONS[k]();
   if (measure) return { pdf: new Uint8Array(), overflow: Math.max(0, y + 4 - BOTTOM) };
   return { pdf: assemble(faces, ops.join("\n"), links, [...images], v.doctitle || base.name, lang), overflow: Math.max(0, y + 4 - BOTTOM) };
 }

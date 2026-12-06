@@ -82,6 +82,7 @@ jobs:
       skills: [SQL, Python, pandas, Power BI, Excel, Statistics]
       # The CV as plain text, for the cover letters. Or keep it in its own file
       # next to this one: cv_file: alex.cv.txt (*.cv.txt is gitignored).
+      # telegram: "@alex"    # their Telegram account (@username or user id): /waitinglist shows their own
       # city: Leipzig        # the letters' place and date (default: the top-level city)
       # local:               # a job in or near these towns: its CV and letter say Halle instead
       #   Halle: [Halle, Merseburg]

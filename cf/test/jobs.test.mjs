@@ -1186,7 +1186,7 @@ console.log("\n16. 📄 a CV for the job: the gaps asked once, then as is or wit
   DBv.raw.prepare("INSERT INTO jobs (id, dkey, source, title, company, place, url, remote, kind, text, status, person, facts, first_seen, posted_at, msg_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
     .run("ba:cv1", "cv1", "Jobbörse", "Werkstudent Data Engineering", "Pipe AG", "Berlin", "https://x/cv1", 0, "werkstudent", AD, "posted", "diba",
       JSON.stringify({ kind: "werkstudent", german: "B2", lang: "de", skills: ["SQL"] }), t0, t0, 1601);
-  const BASE = { name: "Test Person", contact: { place: "Berlin", email: "t@example.com" }, versions: { de: {
+  const BASE = { name: "Test Person", file_name: "Test P", contact: { place: "Berlin", email: "t@example.com" }, versions: { de: {
     title: "Data Analyst", h: { profile: "Profil", work: "Berufserfahrung", skills: "Kenntnisse" }, profile: "Zwei Jahre SQL und Python.",
     jobs: [{ title: "Data Analyst", org: "Shop GmbH", dates: "01/2024 – 10/2026", place: "Berlin",
       bullets: ["Berichte mit SQL gebaut: **50 % schneller**", "Prozesse mit Python automatisiert", "Dashboards in Metabase"] }],
@@ -1238,7 +1238,7 @@ console.log("\n16. 📄 a CV for the job: the gaps asked once, then as is or wit
     assert.equal(net.cvCalls.at(-1).model, "gpt-5.6-terra");
     assert.match(net.cvCalls.at(-1).user, /=== ADD to the skills ===\nDocker \(Grundkenntnisse\)/);
     assert.doesNotMatch(net.cvCalls.at(-1).user, /ADD[\s\S]*Airflow[\s\S]*=== JOB AD/, "Airflow: never used, not added as is");
-    assert.equal(doc.body.document.name, "Lebenslauf_Test_Person_Pipe_AG.pdf");
+    assert.equal(doc.body.document.name, "Lebenslauf_Test_P_Pipe_AG.pdf", "file_name, not the full name, in the file name");
     assert.ok(doc.body.document.text.startsWith("%PDF-1.7"));
     assert.match(doc.body.caption, /in the ad's words and order/); assert.match(doc.body.caption, /Added from what Diba knows: Docker \(Grundkenntnisse\)/);
     assert.match(doc.body.caption, /Kept the base CV's wording for: jobs 1/);
@@ -1274,10 +1274,10 @@ console.log("\n17. a long waiting list: pages of ten in the same message");
   const [t1, kb1] = J.waitingListCard(DBw.raw.prepare("SELECT * FROM jobs WHERE status='approved' ORDER BY approved_at").all(), JOBS, 0);
   await ok("12 ads: page 1 of 2, ten numbered lines (title, company, place, kind, German), numbers 1-10, More", () => {
     assert.match(t1, /· 12 ads to apply to · page 1\/2/);
-    assert.match(t1, /<b>1\.<\/b> Werkstudent Nummer 1\n {6}Firma 1 · 📍 Berlin · 🎓 Werkstudent · 🇩🇪 B2 · saved/);
+    assert.match(t1, /<b>1\.<\/b> Werkstudent Nummer 1\n {6}👩‍💻 Diba · Firma 1 · 📍 Berlin · 🎓 Werkstudent · 🇩🇪 B2 · saved/);
     assert.ok(!/Nummer 11/.test(t1));
     assert.deepEqual(kb1.map((r) => r.map((b) => b.text)), [["1", "2", "3", "4", "5"], ["6", "7", "8", "9", "10"], ["More ▶️"]]);
-    assert.equal(kb1[2][0].callback_data, "jb:list:waiting:1");
+    assert.equal(kb1[2][0].callback_data, "jb:list:waiting:1.all");
   });
   net.tg = [];
   await worker.fetch(new Request("https://w/", { method: "POST", headers: { "X-Telegram-Bot-Api-Secret-Token": "s", "Content-Type": "application/json" },
@@ -1288,6 +1288,37 @@ console.log("\n17. a long waiting list: pages of ten in the same message");
     assert.match(e.body.text, /page 2\/2\n\n<b>11\.<\/b> Werkstudent Nummer 11/);
     assert.deepEqual(e.body.reply_markup.inline_keyboard.map((r) => r.map((b) => b.text)), [["11", "12"], ["◀️ Back"]]);
   });
+  // whose list: the config knows their Telegram accounts
+  const PEOPLE_TG = { ...CONFIG, jobs: { ...CONFIG.jobs, people: CONFIG.jobs.people.map((p) => ({ ...p, telegram: p.id === "diba" ? "@DibaTest" : "1000001" })) } };
+  const jt = normalize(PEOPLE_TG).jobs;
+  await ok("who's asking: by their Telegram user id or @username (any case), else nobody", () => {
+    assert.equal(J.personOfUser(jt, { id: 777, username: "dibatest" }), "diba");
+    assert.equal(J.personOfUser(jt, { id: 1000001 }), "arman");
+    assert.equal(J.personOfUser(jt, { id: 5 }), null); assert.equal(J.personOfUser(JOBS, { id: 1000001 }), null);
+  });
+  DBw.raw.prepare("UPDATE jobs SET person='arman' WHERE id IN ('ba:w11','ba:w12')").run();
+  const allRows = DBw.raw.prepare("SELECT * FROM jobs WHERE status='approved' ORDER BY approved_at").all();
+  const [td, kbd] = J.waitingListCard(allRows, jt, 0, "diba");
+  await ok("Diba asks: her 10 ads only, no 'whose' on each line, and a button for everyone's", () => {
+    assert.match(td, /^🔖 <b>Diba's waiting list<\/b> · 10 ads to apply to\n/); assert.ok(!/Nummer 11|👩‍💻 Diba ·/.test(td));
+    assert.deepEqual(kbd.at(-1).map((b) => [b.text, b.callback_data]), [["👥 Everyone's (12)", "jb:list:waiting:0.all"]]);
+  });
+  const [ta, kba] = J.waitingListCard(allRows, jt, 0, "arman");
+  await ok("Arman asks: his 2", () => { assert.match(ta, /^🔖 <b>Arman's waiting list<\/b> · 2 ads/); assert.match(ta, /Nummer 11[\s\S]*Nummer 12/); });
+  const [, kbe] = J.waitingListCard(allRows, jt, 0, null);
+  await ok("everyone's: a button for each person's own list", () =>
+    assert.deepEqual(kbe.at(-1).map((b) => b.text), ["👩‍💻 Diba (10)", "🧑‍💻 Arman (2)"]));
+  const [tn, kbn] = J.waitingListCard(allRows.filter((r) => r.person === "diba"), jt, 0, "arman");
+  await ok("nothing on theirs: says so, with the button for everyone's", () => {
+    assert.match(tn, /Arman's waiting list<\/b>\n\nNothing on it/); assert.deepEqual(kbn[0].map((b) => b.text), ["👥 Everyone's (10)"]);
+  });
+  await stw.kvSet("config", JSON.stringify(PEOPLE_TG));
+  net.tg = [];
+  await worker.fetch(new Request("https://w/", { method: "POST", headers: { "X-Telegram-Bot-Api-Secret-Token": "s", "Content-Type": "application/json" },
+    body: JSON.stringify({ message: { message_id: 9001, text: "/waitinglist", from: { id: 4242, username: "DibaTest" }, chat: { id: -100, type: "supergroup" }, message_thread_id: 965, is_topic_message: true } }) }), Ew);
+  await ok("/waitinglist from Diba's account: her list", () =>
+    assert.match(net.tg.find((x) => x.method === "sendMessage").body.text, /^🔖 <b>Diba's waiting list<\/b> · 10 ads/));
+  DBw.raw.prepare("UPDATE jobs SET person='diba' WHERE id IN ('ba:w11','ba:w12')").run();
   DBw.raw.prepare("UPDATE jobs SET status='applied' WHERE id='ba:w3'").run();
   net.tg = [];
   await worker.fetch(new Request("https://w/", { method: "POST", headers: { "X-Telegram-Bot-Api-Secret-Token": "s", "Content-Type": "application/json" },

@@ -833,9 +833,13 @@ export async function jobButton(env: JobsEnv, store: Store, tg: Telegram, cq: an
   if (act === "list") {
     await tg.answerCallback(cq.id);
     if (who === "tracker") await sendTracker(db, store, tg, cfg);
-    // jb:list:waiting:<page> - a page of the list, in the same message
-    else if (/^\d+$/.test(ref) && cq.message) await sendWaitingList(db, store, tg, cfg, Number(ref), { chat: cq.message.chat.id, msg: cq.message.message_id });
-    else await sendWaitingList(db, store, tg, cfg);
+    else {
+      // jb:list:waiting:<page>.<person|all> - a page of the list, in the same message; from the board: the presser's own
+      const m = /^(\d+)(?:\.(\w+))?$/.exec(ref);
+      const whose = m ? (m[2] && m[2] !== "all" && byId(j, m[2]) ? m[2] : null) : personOfUser(j, cq.from);
+      if (m && cq.message) await sendWaitingList(db, store, tg, cfg, Number(m[1]), { chat: cq.message.chat.id, msg: cq.message.message_id }, whose);
+      else await sendWaitingList(db, store, tg, cfg, 0, undefined, whose);
+    }
     return;
   }
   // "~…": the end of a long id (see buttonData)
@@ -914,34 +918,56 @@ export async function jobButton(env: JobsEnv, store: Store, tg: Telegram, cq: an
 
 const WAIT_PAGE = 10;
 /** The waiting list as one message: a numbered line per ad, a button per number for its card, pages of ten. */
-export function waitingListCard(rows: JobRow[], j: Jobs, page = 0): [string, Button[][]] {
-  if (!rows.length) return ["🔖 <b>Waiting list</b>\n\nNothing on it. 🔖 Apply later on a job card puts it here.", []];
+/** The person behind a Telegram account (their config's telegram: id or @username), or null. */
+export function personOfUser(j: Jobs, from: { id?: number | string; username?: string } | undefined): string | null {
+  if (!from) return null;
+  const name = String(from.username ?? "").toLowerCase();
+  return j.people.find((p) => p.telegram && (p.telegram === String(from.id) || (!!name && p.telegram.replace(/^@/, "").toLowerCase() === name)))?.id ?? null;
+}
+
+/**
+ * The waiting list as one message: a numbered line per ad, a button per
+ * number for its card, pages of ten. With who: only that person's ads (and a
+ * button for everyone's); without: everyone's, each line saying whose.
+ */
+export function waitingListCard(all: JobRow[], j: Jobs, page = 0, who: string | null = null): [string, Button[][]] {
+  const rows = who ? all.filter((r) => peopleOf(j, r.person).includes(who)) : all;
+  const mine = (w: string) => all.filter((r) => peopleOf(j, r.person).includes(w)).length;
+  const head = who ? `🔖 <b>${esc(nameOf(j, who))}'s waiting list</b>` : "🔖 <b>Waiting list</b>";
+  const ref = (p: number, w: string | null = who) => `jb:list:waiting:${p}.${w ?? "all"}`;
+  // whose list: everyone's from one person's, and each person's (who has ads) from everyone's
+  const others: Button[] = who
+    ? (all.length > rows.length ? [{ text: `👥 Everyone's (${all.length})`, callback_data: ref(0, null) }] : [])
+    : j.people.filter((p) => mine(p.id) && mine(p.id) < all.length).map((p) => ({ text: `${p.icon} ${p.name} (${mine(p.id)})`, callback_data: ref(0, p.id) }));
+  if (!rows.length) return [`${head}\n\nNothing on it. 🔖 Apply later on a job card puts it here.`, others.length ? [others] : []];
   const pages = Math.ceil(rows.length / WAIT_PAGE);
   page = Math.min(Math.max(0, page), pages - 1);
   const shown = rows.slice(page * WAIT_PAGE, (page + 1) * WAIT_PAGE);
   const lines = shown.map((r, i) => {
     const n = page * WAIT_PAGE + i + 1;
     const f: Partial<Facts> = r.facts ? JSON.parse(r.facts) : {};
-    const bits = [esc(r.company), r.place ? `📍 ${esc(r.place)}` : "", KIND[r.kind ?? ""] ?? "", f.german ? `🇩🇪 ${esc(f.german)}` : "",
-      single(j, r.person) ? "" : `for ${esc(forWhom(j, r.person))}`, r.approved_at ? `saved ${day(r.approved_at)}` : ""].filter(Boolean);
+    const whose = who ? "" : single(j, r.person) ? `${byId(j, r.person!)!.icon} ${esc(nameOf(j, r.person!))}` : `👥 ${esc(forWhom(j, r.person))}`;
+    const bits = [whose, esc(r.company), r.place ? `📍 ${esc(r.place)}` : "", KIND[r.kind ?? ""] ?? "", f.german ? `🇩🇪 ${esc(f.german)}` : "",
+      r.approved_at ? `saved ${day(r.approved_at)}` : ""].filter(Boolean);
     return `<b>${n}.</b> ${esc(r.title)}\n      ${bits.join(" · ")}`;
   });
-  const text = `🔖 <b>Waiting list</b> · ${rows.length} ad${rows.length > 1 ? "s" : ""} to apply to` +
+  const text = `${head} · ${rows.length} ad${rows.length > 1 ? "s" : ""} to apply to` +
     (pages > 1 ? ` · page ${page + 1}/${pages}` : "") + `\n\n${lines.join("\n\n")}\n\n<i>Tap a number for that ad, with its buttons.</i>`;
   const nums = shown.map((r, i) => ({ text: String(page * WAIT_PAGE + i + 1), callback_data: buttonData("lshow", "-", r.id) }));
   const kb: Button[][] = [nums.slice(0, 5), nums.slice(5, 10)].filter((x) => x.length);
   if (pages > 1) kb.push([
-    ...(page > 0 ? [{ text: "◀️ Back", callback_data: `jb:list:waiting:${page - 1}` }] : []),
-    ...(page < pages - 1 ? [{ text: "More ▶️", callback_data: `jb:list:waiting:${page + 1}` }] : []),
+    ...(page > 0 ? [{ text: "◀️ Back", callback_data: ref(page - 1) }] : []),
+    ...(page < pages - 1 ? [{ text: "More ▶️", callback_data: ref(page + 1) }] : []),
   ]);
+  if (others.length) kb.push(others);
   return [text, kb];
 }
 
-/** /waitinglist: the ads on the waiting list, as one message; each ad's card on tap. Turning a page edits that message. */
-export async function sendWaitingList(db: D1Database, store: Store, tg: Telegram, cfg: Config, page = 0, edit?: { chat: number | string; msg: number }): Promise<void> {
+/** /waitinglist: the ads on the waiting list, as one message (who: only theirs); each ad's card on tap. Turning a page edits that message. */
+export async function sendWaitingList(db: D1Database, store: Store, tg: Telegram, cfg: Config, page = 0, edit?: { chat: number | string; msg: number }, who: string | null = null): Promise<void> {
   await ensureTable(db);
   const { results } = await db.prepare("SELECT * FROM jobs WHERE status='approved' ORDER BY approved_at, rowid").all<JobRow>();
-  const [text, kb] = waitingListCard(results ?? [], cfg.jobs, page);
+  const [text, kb] = waitingListCard(results ?? [], cfg.jobs, page, who);
   if (edit) { try { await tg.editText(edit.chat, edit.msg, text, kb); } catch { /* unchanged */ } return; }
   await tg.send(text, { ...(kb.length ? tg.keyboard(kb) : {}), ...(await topic(cfg, store, tg)) });
 }
@@ -1367,7 +1393,7 @@ async function cvButton(env: JobsEnv, store: Store, tg: Telegram, cfg: Config, r
     add.length && mode === "as-is" ? `Added from what ${esc(name)} knows: ${esc(add.join(", "))}` : "",
     checked.kept.length ? `<i>Kept the base CV's wording for: ${checked.kept.join(", ")} (the rewrite changed a number or named a skill from the gaps).</i>` : "",
   ].filter(Boolean).join("\n\n");
-  const file = `${lang === "de" ? "Lebenslauf" : "CV"}_${base.name.replace(/\s+/g, "_")}_${row.company.replace(/[^\p{L}\p{N}]+/gu, "_").replace(/^_|_$/g, "").slice(0, 40)}.pdf`;
+  const file = `${lang === "de" ? "Lebenslauf" : "CV"}_${(base.file_name || base.name).replace(/\s+/g, "_")}_${row.company.replace(/[^\p{L}\p{N}]+/gu, "_").replace(/^_|_$/g, "").slice(0, 40)}.pdf`;
   await tg.sendFile(file, pdf, "application/pdf", { ...where, caption: caption.slice(0, 1024), parse_mode: "HTML", ...(s.msg ? { reply_to_message_id: s.msg } : {}) });
 }
 
