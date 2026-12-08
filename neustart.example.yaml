@@ -83,6 +83,8 @@ jobs:
       # The CV as plain text, for the cover letters. Or keep it in its own file
       # next to this one: cv_file: alex.cv.txt (*.cv.txt is gitignored).
       # telegram: "@alex"    # their Telegram account (@username or user id): /waitinglist shows their own
+      # full_time: true      # full-time jobs too, even with student_permit (only for them)
+      # anywhere: true       # any city in Germany, on-site too - not only their cities and remote
       # city: Leipzig        # the letters' place and date (default: the top-level city)
       # local:               # a job in or near these towns: its CV and letter say Halle instead
       #   Halle: [Halle, Merseburg]

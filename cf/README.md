@@ -237,6 +237,14 @@ A person can live in one city and apply near another: `local: { Cottbus:
 its CV and cover letter (letterhead, place and date, what the AI is told),
 every other job the person's own `city`.
 
+A CV for one kind of job goes next to the base one as `cv/<id>.<kind>.json`
+(kind as on the cards: werkstudent, internship, thesis, part-time,
+full-time): 📄 CV uses it for jobs of that kind, the base CV for the rest.
+Per person, `full_time: true` lets full-time jobs through for them (with
+`student_permit` on, everyone else stays on student jobs) and `anywhere:
+true` takes jobs in any city in Germany, on-site too. Every card says where
+the work happens (🏠 Where: from the ad, else the listing).
+
 📄 CV (needs a base CV, see `npm run cv`): a one-page PDF of the person's CV
 for that job. The cheap model lists what the ad asks for that the CV doesn't
 show, and the bot asks once per skill - never used · basics · used it - and

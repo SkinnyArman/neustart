@@ -41,6 +41,10 @@ export interface Person {
   local: { place: string; towns: string[] }[];
   /** Their Telegram account: the numeric user id or @username, so what they ask for shows their own (/waitinglist). */
   telegram: string;
+  /** Full-time jobs too, even with student_permit (someone not bound to the student rules). */
+  full_time: boolean;
+  /** Anywhere in Germany: any city, on-site too - not only their cities and remote jobs. */
+  anywhere: boolean;
 }
 
 export interface City { name: string; radius_km: number }
@@ -210,6 +214,8 @@ export function normalize(raw: unknown): Config {
         ? Object.entries(p.local).map(([place, towns]) => ({ place: str(place), towns: [...new Set([str(place), ...list(towns)])].filter(Boolean) })).filter((l) => l.place)
         : [],
       telegram: str(p.telegram).trim(),
+      full_time: bool(p.full_time, false),
+      anywhere: bool(p.anywhere, false),
       languages: [...new Set(["german", "english", ...list(p.languages).map((l) => l.toLowerCase())])],
     });
   });

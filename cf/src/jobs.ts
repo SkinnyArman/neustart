@@ -79,10 +79,11 @@ const day = (ts: number) => new Date(ts * 1000).toISOString().slice(0, 10).split
 // ---------------------------------------------------------------- searches
 /** Each active person's keywords × each city, in config order. */
 // each search in each city; with remote on, also once for all of Germany, keeping home-office jobs only
-export const searchesFor = (j: Jobs, active: string[]) =>
+// (anywhere: every job in Germany, not only home-office ones)
+export const searchesFor = (j: Jobs, active: string[]): { q: string; wo: string; r: number; any?: boolean }[] =>
   j.people.filter((p) => active.includes(p.id))
     .flatMap((p) => p.searches.flatMap((q) => [...j.cities.map((c) => ({ q, wo: c.name, r: c.radius_km })),
-      ...(j.remote ? [{ q, wo: "", r: 0 }] : [])]));
+      ...(p.anywhere ? [{ q, wo: "", r: 0, any: true }] : j.remote ? [{ q, wo: "", r: 0 }] : [])]));
 
 const BA = "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service";
 const BA_KEY = { "X-API-Key": "jobboerse-jobsuche" };   // the Jobbörse's public client key
@@ -107,8 +108,8 @@ export function jobRejectReason(title: string, j: Jobs, active: string[] = ids(j
   const t = title.toLowerCase();
   if (SENIOR.test(t)) return "senior or lead role";
   if (NOT_A_JOB.test(t)) return "apprenticeship, freelance or similar";
-  if (j.student_permit && (FULL_TIME.test(kind.toLowerCase()) || FULL_TIME.test(t)) && !STUDENT.test(t)) return "full-time";
   const who = j.people.filter((p) => active.includes(p.id));
+  if (j.student_permit && (FULL_TIME.test(kind.toLowerCase()) || FULL_TIME.test(t)) && !STUDENT.test(t) && !who.some((p) => p.full_time)) return "full-time";
   if (!who.some((p) => topicRx(p).test(t))) return `not ${who.map((p) => p.field).join(" or ")} work`;
   // a language in the title that nobody searching speaks: "(Spanish Speaker)", "Working Student with Thai"
   const langs = who.map((p) => otherLanguages(title, "", p.languages ?? ["german", "english"]));
@@ -244,7 +245,7 @@ async function fetchWsj(store: Store, j: Jobs): Promise<[string, Found[]]> {
   return [pages[i].q, parseWsj(await r.json(), pages[i].keep)];
 }
 
-async function fetchBA(q: { q: string; wo: string; r: number }): Promise<Found[]> {
+async function fetchBA(q: { q: string; wo: string; r: number; any?: boolean }): Promise<Found[]> {
   const u = new URL(`${BA}/pc/v6/jobs`);
   // no city: all of Germany (the Jobbörse's own home-office filter finds nothing; its flag on each job works)
   for (const [k, v] of Object.entries({ was: q.q, ...(q.wo ? { wo: q.wo, umkreis: String(q.r) } : {}), veroeffentlichtseit: "7", size: "50" }))
@@ -253,7 +254,7 @@ async function fetchBA(q: { q: string; wo: string; r: number }): Promise<Found[]
   if (!r.ok) throw new Error(`Jobbörse ${r.status}`);
   const d = (await r.json()) as any;
   return (d.ergebnisliste ?? [])
-    .filter((j: any) => !["AUSBILDUNG", "SELBSTAENDIGKEIT"].includes(j.stellenangebotsart) && (q.wo || j.homeofficemoeglich))
+    .filter((j: any) => !["AUSBILDUNG", "SELBSTAENDIGKEIT"].includes(j.stellenangebotsart) && (q.wo || q.any || j.homeofficemoeglich))
     .map((j: any) => ({ ...j, _wide: !q.wo }))
     .map((j: any) => {
       const loc = j.stellenlokationen?.[0]?.adresse ?? {};
@@ -314,22 +315,25 @@ const COUNT = ["no", "one", "two", "three", "four", "five", "six"];
 const whereRule = (j: Jobs) => {
   const live = j.cities.map((c) => c.name).join(" or ");
   const near = [...j.cities.map((c) => c.name), ...j.near].join(", ");
-  return `They live in ${live} and can work there on-site, or remotely from home. A job elsewhere in Germany fits only if it's fully remote or asks for presence rarely (a few days a month at most), or if it's hybrid in ${near}. Answer "none" with reason "on-site in <city>" if it needs regular presence anywhere else.`;
+  const anywhere = j.people.filter((p) => p.anywhere).map((p) => p.name.toUpperCase());
+  return `They live in ${live} and can work there on-site, or remotely from home. A job elsewhere in Germany fits only if it's fully remote or asks for presence rarely (a few days a month at most), or if it's hybrid in ${near}. Answer "none" with reason "on-site in <city>" if it needs regular presence anywhere else.` +
+    (anywhere.length ? ` Except ${anywhere.join(" and ")}: they take jobs anywhere in Germany, on-site, hybrid or remote - for them any city fits.` : "");
 };
 export const matchPrompt = (j: Jobs) => MATCH(j);
 const MATCH = (j: Jobs) => {
   const n = j.people.length;
   const q = (s: string) => JSON.stringify(s);
   const fors = [...ids(j), ...(n > 1 ? [everyone(j)] : []), "none"].map(q).join("|");
+  const ft = j.people.filter((p) => p.full_time).map((p) => p.name.toUpperCase());
   const none = j.student_permit
-    ? `"none" for senior roles, unrelated work, roles needing far more experience than they have, roles requiring native German, and full-time jobs - including a regular job whose ad never says it's for students, part-time or an internship (in Germany those are full-time). Keep Werkstudent jobs, internships, thesis positions and jobs that say part-time is possible. If "none", give reason (max 8 words, "full-time" for full-time jobs) and leave the rest empty.`
+    ? (ft.length ? `${ft.join(" and ")} also take${ft.length === 1 ? "s" : ""} full-time jobs (kind "full-time"): a full-time job goes to them only, never to the others. ` : "") + `"none" for senior roles, unrelated work, roles needing far more experience than they have, roles requiring native German, and full-time jobs - including a regular job whose ad never says it's for students, part-time or an internship (in Germany those are full-time). Keep Werkstudent jobs, internships, thesis positions and jobs that say part-time is possible. If "none", give reason (max 8 words, "full-time" for full-time jobs) and leave the rest empty.`
     : `"none" for senior roles, unrelated work, roles needing far more experience than they have, and roles requiring native German. If "none", give reason (max 8 words) and leave the rest empty.`;
   return `You match German job ads to ${COUNT[n] ?? n} job seeker${n === 1 ? "" : "s"}.${j.situation ? ` ${j.situation}` : ""}
 
-${j.people.map((p) => `${p.name.toUpperCase()} wants: ${p.wants}`).join("\n")}
+${j.people.map((p) => `${p.name.toUpperCase()} wants: ${p.wants}${p.full_time ? " Also full-time jobs." : ""}${p.anywhere ? " Anywhere in Germany." : ""}`).join("\n")}
 
 Return JSON only:
-{"for": ${fors}, "reason": string, "kind": "werkstudent"|"internship"|"thesis"|"part-time"|"other", "why": string, "gaps": [string], "german": string, "hours": string, "start": string, "deadline": string, "onsite": string, "lang": "de"|"en", "skills": [string]}
+{"for": ${fors}, "reason": string, "kind": "werkstudent"|"internship"|"thesis"|"part-time"|"full-time"|"other", "why": string, "gaps": [string], "german": string, "hours": string, "start": string, "deadline": string, "onsite": string, "lang": "de"|"en", "skills": [string]}
 
 for: who should apply, from the profiles below. ${none}${j.remote ? ` ${whereRule(j)}` : ""}
 why: one line, under 110 characters, why it fits that person - name the concrete overlap.
@@ -367,13 +371,17 @@ async function match(env: JobsEnv, j: Jobs, p: Record<string, Person>, row: JobR
   let who: string = typeof d.for === "string" && (ids(j).includes(d.for) || (d.for === all && j.people.length > 1)) ? d.for : "none";
   if (who === all) who = active.length === 1 ? active[0] : active.length < j.people.length ? active.join(",") : all;
   if (single(j, who) && !active.includes(who)) who = "none";
-  if (j.student_permit && d.kind === "full-time") { who = "none"; d.reason = "full-time"; }
+  // full-time: only for whoever takes full-time jobs (the rest are bound to the student rules)
+  if (j.student_permit && d.kind === "full-time" && who !== "none") {
+    const all = peopleOf(j, who), ok = all.filter((id) => byId(j, id)?.full_time);
+    if (!ok.length) { who = "none"; d.reason = "full-time"; } else if (ok.length < all.length) who = ok.length === 1 ? ok[0] : ok.join(",");
+  }
   return {
     for: who,
     reason: String(d.reason ?? "").slice(0, 80), kind: String(d.kind ?? "other"),
     why: String(d.why ?? "").slice(0, 140), gaps: arr(d.gaps, 3).map((g) => g.slice(0, 110)),
     german: String(d.german ?? ""), hours: String(d.hours ?? ""), start: String(d.start ?? ""),
-    deadline: String(d.deadline ?? ""), lang: d.lang === "en" ? "en" : "de", skills: arr(d.skills, 8),
+    deadline: String(d.deadline ?? ""), onsite: String(d.onsite ?? "").slice(0, 80), lang: d.lang === "en" ? "en" : "de", skills: arr(d.skills, 8),
     seen: Math.min(text.length, MATCH_CHARS),
   };
 }
@@ -584,7 +592,11 @@ async function assess(env: JobsEnv, store: Store, tg: Telegram, j: Jobs): Promis
       await aiWorked(store);
       if (f.for === "none") { none++; await setJob(db, row.id, { status: "skipped", why: `ai: ${f.reason || "not a fit"}`, text: text ? text.slice(0, 6000) : null }); continue; }
       // in a city too far away and not fully remote: left out (the matcher sometimes lets these through)
-      const far = j.remote ? tooFar(row, f, j) : null;
+      let far = j.remote || j.people.some((p) => p.anywhere) ? tooFar(row, f, j) : null;
+      if (far) {
+        const ok = peopleOf(j, f.for).filter((id) => byId(j, id)?.anywhere);
+        if (ok.length) { f.for = ok.length === 1 ? ok[0] : ok.join(","); far = null; }
+      }
       if (far) { none++; await setJob(db, row.id, { status: "skipped", why: far, person: f.for, kind: f.kind, facts: JSON.stringify(f), text: text.slice(0, 6000) }); continue; }
       // more German than anyone it's for can work in: left out
       const g = fitsGerman({ person: f.for, facts: JSON.stringify(f), text, title: row.title }, j, limits);
@@ -604,7 +616,7 @@ async function assess(env: JobsEnv, store: Store, tg: Telegram, j: Jobs): Promis
 // ---------------------------------------------------------------- the card
 const KIND: Record<string, string> = {
   werkstudent: "🎓 Werkstudent", internship: "📝 Internship", thesis: "📚 Thesis",
-  "part-time": "⏱ Part-time", junior: "💼 Junior", other: "💼 Job",
+  "part-time": "⏱ Part-time", "full-time": "💼 Full-time", junior: "💼 Junior", other: "💼 Job",
 };
 const STATUS: Record<string, string> = {
   posted: "", approved: "🔖 On the waiting list", applied: "⏳ Waiting for an answer", already: "⏳ Waiting for an answer",
@@ -627,6 +639,15 @@ const forWhom = (j: Jobs, person: string | null) => {
   return ps.length ? `👥 For ${ps.map((x) => nameOf(j, x)).join(" & ")}` : "";
 };
 
+/** Where the work happens: what the ad says, else remote / hybrid from the listing, else that it doesn't say. */
+export function whereOf(row: Pick<JobRow, "remote" | "place" | "text" | "title">, f: Partial<Facts>): string {
+  if (f.onsite) return f.onsite;
+  const t = `${row.place ?? ""} ${row.title ?? ""} ${row.text ?? ""}`.toLowerCase();
+  if (/hybrid|home ?office|homeoffice|mobiles? arbeit|teilweise remote|remote[- ]anteil|\d+ ?tage? (remote|home)/.test(t)) return "hybrid (from the listing)";
+  if (row.remote || /\bremote\b|100 ?% remote|fully remote|vollständig remote/.test(t)) return "remote (from the listing)";
+  return "not stated - probably on-site";
+}
+
 export function card(row: JobRow, j: Jobs): string {
   const f: Partial<Facts> = row.facts ? JSON.parse(row.facts) : {};
   const st = STATUS[row.status] ?? "";
@@ -638,7 +659,7 @@ export function card(row: JobRow, j: Jobs): string {
     [`💼 <b>${esc(row.title)}</b>`, `🏢 ${esc(row.company)}`, `📍 ${[row.place ? esc(row.place) : "", `via ${esc(row.source)}`].filter(Boolean).join(" · ")}`].join("\n"),
     [forWhom(j, row.person), KIND[f.kind ?? "other"] ?? KIND.other].filter(Boolean).join(" · "),
     f.why ? `<i>${esc(f.why)}</i>` : "",
-    [f.onsite ? `🏠 Where: ${esc(f.onsite)}` : "", `🗣 German: ${germanLabel(germanRank(f.german, row.text ?? ""))}`, f.hours ? `⏱ Hours: ${esc(f.hours)}` : "",
+    [`🏠 Where: ${esc(whereOf(row, f))}`, `🗣 German: ${germanLabel(germanRank(f.german, row.text ?? ""))}`, f.hours ? `⏱ Hours: ${esc(f.hours)}` : "",
       f.start ? `📅 Start: ${esc(f.start)}` : "", f.deadline ? `⏳ Apply by: ${esc(f.deadline)}` : ""].filter(Boolean).join("\n"),
     f.gaps?.length ? `⚠️ <b>Gaps</b>\n${f.gaps.map((g) => `• ${esc(g)}`).join("\n")}` : "",
     `🔗 <a href="${esc(row.url)}">Open the job</a>`,
@@ -1068,7 +1089,9 @@ async function enforceGerman(db: D1Database, store: Store, tg: Telegram, cfg: Co
   const { results } = await db.prepare("SELECT * FROM jobs WHERE status IN ('ready','posted','approved')").all<JobRow>();
   let n = 0;
   for (const r of results ?? []) {
-    const far = cfg.jobs.remote ? tooFar(r, r.facts ? JSON.parse(r.facts) : {}, cfg.jobs) : null;
+    // far away: fine when everyone it's for takes jobs anywhere
+    const far = cfg.jobs.remote && !peopleOf(cfg.jobs, r.person).every((id) => byId(cfg.jobs, id)?.anywhere)
+      ? tooFar(r, r.facts ? JSON.parse(r.facts) : {}, cfg.jobs) : null;
     if (far) {
       if (r.msg_id) try { await tg.deleteMessage(r.msg_id); } catch { /* gone, or older than 48 h */ }
       await setJob(db, r.id, { status: "skipped", why: far, msg_id: null });
@@ -1320,7 +1343,9 @@ async function cvButton(env: JobsEnv, store: Store, tg: Telegram, cfg: Config, r
   const j = cfg.jobs;
   const w = byId(j, who) ? who : peopleOf(j, row.person)[0] ?? ids(j)[0];
   const name = nameOf(j, w);
-  let base: CvBase | null = JSON.parse((await store.kvGet(`cv_content:${w}`)) ?? "null");
+  // the CV for this kind of job (cv/<id>.<kind>.json, e.g. full-time), else their base CV
+  const kind = row.facts ? String(JSON.parse(row.facts).kind ?? "") : "";
+  let base: CvBase | null = JSON.parse((kind && (await store.kvGet(`cv_content:${w}:${kind}`))) || (await store.kvGet(`cv_content:${w}`)) || "null");
   // a job near another of their cities: the CV's contact line says that city
   const person = byId(j, w);
   if (base?.contact && person) { const pl = placeFor(person, row); if (pl !== person.city) base = { ...base, contact: { ...base.contact, place: pl } }; }
@@ -1405,7 +1430,9 @@ async function letterButton(env: JobsEnv, store: Store, tg: Telegram, cfg: Confi
   const w = byId(j, who) ? who : peopleOf(j, row.person)[0] ?? ids(j)[0];
   // a job near another of their cities: the letter says that city, its letterhead and its place and date too
   const p0 = (await people(store, j))[w];
-  const p = asIn(p0, placeFor(p0, row));
+  const pl = asIn(p0, placeFor(p0, row));
+  // a full-time job: the letter offers full-time work, not the student hours
+  const p = row.facts && JSON.parse(row.facts).kind === "full-time" ? { ...pl, availability: "available immediately for a full-time position" } : pl;
   const key = `letter:${row.id}:${w}`;
   const saved: SavedLetter | null = JSON.parse((await store.kvGet(key)) ?? "null");
   const cheap = env.FINDS_MODEL || "gpt-5.6-luna";

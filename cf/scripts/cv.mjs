@@ -5,6 +5,7 @@
 //   cv/alex.json           the CV's content, per language (see cv-build.mjs):
 //                          it's built into cv/alex-de.docx, cv/alex-en.docx, …
 //   cv/alex-<name>.docx    your own Word files, stored as they are
+//   cv/alex.<kind>.json    a CV for one kind of job (full-time, werkstudent, …): 📄 CV uses it for those
 // stored in the kv table as
 //   cv_content:alex        the .json, as text
 //   cv_docx:alex:<name>    each .docx, base64 (name: "de", "en", …)
@@ -31,7 +32,7 @@ try { known = (readConfigFile().jobs?.people ?? []).map((p) => p.id).filter(Bool
 const files = () => readdirSync(DIR);
 const ids = args.filter((a) => !a.startsWith("--"));
 const people = ids.length ? ids
-  : [...new Set(files().filter((f) => /^[a-z0-9_]+(\.json|-[\w-]+\.docx)$/.test(f)).map((f) => f.split(/[.-]/)[0]))];
+  : [...new Set(files().filter((f) => /^[a-z0-9_]+(\.[a-z-]+)?\.json$|^[a-z0-9_]+-[\w-]+\.docx$/.test(f)).map((f) => f.split(/[.-]/)[0]))];
 if (!people.length) { console.error(`Nothing in ${DIR}: expected <id>.json and/or <id>-<name>.docx.`); process.exit(1); }
 
 let sql = "";
@@ -49,6 +50,15 @@ for (const id of people) {
     }
     sql += kvSql(`cv_content:${id}`, text);
     list.push({ name: "content", file: `${id}.json`, bytes: text.length });
+  }
+  // a CV for one kind of job: cv/<id>.<kind>.json (kind as on the cards: werkstudent, internship, thesis, part-time, full-time)
+  sql += `DELETE FROM kv WHERE k LIKE 'cv\\_content:${id}:%' ESCAPE '\\';\n`;
+  for (const f of files().filter((f) => new RegExp(`^${id}\\.[a-z-]+\\.json$`).test(f))) {
+    const text = readFileSync(resolve(DIR, f), "utf8");
+    try { JSON.parse(text); } catch (e) { console.error(`${f}: ${e.message}`); process.exit(1); }
+    const kind = f.slice(id.length + 1, -".json".length);
+    sql += kvSql(`cv_content:${id}:${kind}`, text);
+    list.push({ name: `content for ${kind} jobs`, file: f, bytes: text.length });
   }
   // a language or file taken out of cv/ goes from the bot too
   sql += `DELETE FROM kv WHERE k LIKE 'cv\\_docx:${id}:%' ESCAPE '\\';\n`;

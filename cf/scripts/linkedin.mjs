@@ -64,14 +64,15 @@ export function parseJob(html) {
  * city close by).
  */
 export function queriesFor(cfg, active, opts = {}) {
-  const lists = opts.searches?.length ? [opts.searches]
-    : cfg.jobs.people.filter((p) => active.includes(p.id)).map((p) => p.searches);
-  const perPerson = lists.map((terms) => {
+  // someone who takes jobs anywhere: the Germany-wide search with every job, not only remote and hybrid ones
+  const lists = opts.searches?.length ? [{ terms: opts.searches, anywhere: false }]
+    : cfg.jobs.people.filter((p) => active.includes(p.id)).map((p) => ({ terms: p.searches, anywhere: !!p.anywhere }));
+  const perPerson = lists.map(({ terms, anywhere }) => {
     const groups = [];
     for (let i = 0; i < terms.length; i += TERMS_PER_QUERY)
       groups.push(terms.slice(i, i + TERMS_PER_QUERY).map((t) => `"${t}"`).join(" OR "));
     return groups.flatMap((keywords) => [...cfg.jobs.cities.map((c) => ({ keywords, location: c.name })),
-      ...(cfg.jobs.remote ? [{ keywords, location: "Germany", remote: true }] : [])]);
+      ...(anywhere ? [{ keywords, location: "Germany", anywhere: true }] : cfg.jobs.remote ? [{ keywords, location: "Germany", remote: true }] : [])]);
   });
   // taking turns: one person's searches don't all come before the next one's
   // (LinkedIn often stops a run after a few requests)
@@ -141,7 +142,7 @@ export async function run(cfg, { fetch, sleep, now, state = STATE, env, log = ()
       const jobs = parseSearch(html).filter((c) => !seen.has(c.id)).map((c) => {
         seen.add(c.id);
         return { id: `li:${c.id}`, source: "LinkedIn", title: c.title, company: c.company, place: c.place,
-          url: `https://www.linkedin.com/jobs/view/${c.id}`, remote: /remote/i.test(c.place), kind: "", wide: !!q.remote };
+          url: `https://www.linkedin.com/jobs/view/${c.id}`, remote: /remote/i.test(c.place), kind: "", wide: !!(q.remote || q.anywhere) };
       });
       p.found += jobs.length;
       if (jobs.length) {

@@ -93,6 +93,11 @@ globalThis.fetch = async (url, init = {}) => {
         closing: en ? "Kind regards" : LETTER.closing, body: `${LETTER.body}\n\n(${todo.slice(0, 40)})` }) } }] });
     }
     const title = /Title: (.*)/.exec(user)[1];
+    // a full-time job: the "AI" says both, the code keeps it for whoever takes full-time jobs
+    if (/Vollzeit|Full[- ]?time/i.test(title)) {
+      net.calls.push(title);
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ for: "both", kind: "full-time", why: "React work", gaps: [], german: "", hours: "40 h", start: "", deadline: "", onsite: "on-site in Munich", lang: "de", skills: ["React"] }) } }] });
+    }
     net.calls.push(title);
     assert.equal(body.model, "gpt-5.6-luna");
     const v = /Marketing/.test(title) ? { for: "none", reason: "marketing, not data science" }
@@ -195,7 +200,7 @@ await ok("card: who it's for, Werkstudent, why, gaps, German level, hours, deadl
   console.log("   card:\n     " + c.split("\n").join("\n     "));
   assert.match(c, /^💼 <b>[^<]+<\/b>\n🏢 [^\n]+\n📍 [^\n]*via [^\n]+\n\n👩‍💻 For Diba · 🎓 Werkstudent\n\n<i>/);
   assert.match(c, /\n\n⚠️ <b>Gaps<\/b>\n• Tableau - mention Power BI and Metabase\n\n/);
-  assert.match(c, /\n\n🗣 German: B2\n⏱ Hours: 20 h\/week\n📅 Start: asap\n⏳ Apply by: 15\.11\.\n\n/);
+  assert.match(c, /\n\n🏠 Where: [^\n]+\n🗣 German: B2\n⏱ Hours: 20 h\/week\n📅 Start: asap\n⏳ Apply by: 15\.11\.\n\n/);
   assert.match(c, /\n\n🔗 <a href="[^"]+">Open the job<\/a>$/);
   assert.ok(!/⭐|\b\d+\/10\b/.test(c));
 });
@@ -1261,6 +1266,13 @@ console.log("\n16. 📄 a CV for the job: the gaps asked once, then as is or wit
     assert.match(d.body.caption, /with the ad's skills/); assert.match(d.body.caption, /Added to the skills:<\/b> Airflow\n<i>Learn these before an interview/);
     assert.doesNotMatch(d.body.caption, /Kept the base/);
   });
+  // a CV for one kind of job: a full-time job gets the full-time CV, any other job the base one
+  await stv.kvSet("cv_content:diba:full-time", JSON.stringify({ ...BASE, file_name: "Test FT" }));
+  DBv.raw.prepare("UPDATE jobs SET facts=? WHERE id='ba:cv1'").run(JSON.stringify({ kind: "full-time", german: "B2", lang: "de", skills: ["SQL"] }));
+  await tap("jb:cv:diba:ba:cv1");
+  c = await tap("jb:cvh:diba:ba:cv1", msgId);
+  await ok("a full-time job: 📄 CV uses the person's CV for full-time jobs (cv/<id>.full-time.json)", () =>
+    assert.equal(c.find((x) => x.method === "sendDocument").body.document.name, "Lebenslauf_Test_FT_Pipe_AG.pdf"));
 }
 
 console.log("\n17. a long waiting list: pages of ten in the same message");
@@ -1460,6 +1472,50 @@ console.log("\n19. a job near another of their cities: its letter and CV say tha
     assert.match(c.find((x) => x.method === "sendDocument").body.document.text, /\(Berlin, \d\d\.\d\d\.\d{4}\)/);
     assert.match(net.letters.at(-1).sys, /lives in Berlin/);
   });
+}
+
+console.log("\n20. full-time, anywhere in Germany: for one person only");
+{
+  const FT = { ...CONFIG, jobs: { ...CONFIG.jobs, student_permit: true, remote: true, people: CONFIG.jobs.people.map((p) => p.id === "arman" ? { ...p, full_time: true, anywhere: true, active: true } : p) } };
+  const jf = normalize(FT).jobs, jno = normalize({ ...FT, jobs: { ...FT.jobs, people: CONFIG.jobs.people } }).jobs;
+  await ok("the config: full_time and anywhere per person, off unless set", () => {
+    assert.deepEqual(jf.people.map((p) => [p.id, p.full_time, p.anywhere]), [["diba", false, false], ["arman", true, true]]);
+  });
+  await ok("a full-time title passes when someone searching takes full-time jobs; otherwise it's left out", () => {
+    assert.equal(J.jobRejectReason("Frontend Engineer (Vollzeit)", jf, ["diba", "arman"], "Vollzeit"), null);
+    assert.equal(J.jobRejectReason("Frontend Engineer (Vollzeit)", jno, ["diba", "arman"], "Vollzeit"), "full-time");
+  });
+  await ok("searching anywhere: the all-of-Germany search keeps every job, not only home-office ones (for that person)", () => {
+    const qs = J.searchesFor(jf, ["diba", "arman"]);
+    assert.ok(qs.some((q) => q.wo === "" && q.any && jf.people[1].searches.includes(q.q)));
+    assert.ok(!qs.some((q) => q.any && jf.people[0].searches.includes(q.q)), "not Diba's");
+  });
+  await ok("where, always on the card: the ad's words, else the listing's, else that it doesn't say", () => {
+    assert.equal(J.whereOf({ place: "München", text: "" }, { onsite: "hybrid, 2 days/week in Munich" }), "hybrid, 2 days/week in Munich");
+    assert.equal(J.whereOf({ place: "Berlin · home office possible", text: "" }, {}), "hybrid (from the listing)");
+    assert.equal(J.whereOf({ place: "Germany", remote: 1, text: "" }, {}), "remote (from the listing)");
+    assert.equal(J.whereOf({ place: "Köln", text: "Wir sitzen in Köln." }, {}), "not stated - probably on-site");
+  });
+
+  const [DBf, stf, Ef] = await fresh(FT);
+  await J.jobsStep(Ef, stf, tg);                                  // makes the table
+  const t0 = Math.floor(Date.now() / 1000);
+  DBf.raw.prepare("INSERT INTO jobs (id, dkey, source, title, company, place, url, remote, kind, text, status, first_seen, wide) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
+    .run("ba:ft1", "ft1", "Jobbörse", "Frontend Engineer React (Vollzeit)", "Munich GmbH", "München", "https://x/ft1", 0, "Vollzeit",
+      "Wir suchen einen Frontend Engineer mit React und TypeScript in Vollzeit, vor Ort in München. ".repeat(12), "new", t0, 1);
+  net.tg = [];
+  // 3 new jobs are matched a tick; the searches' finds from the first tick come before it
+  for (let i = 0; i < 12 && row(DBf, "ba:ft1").status === "new"; i++) await J.jobsStep(Ef, stf, tg);
+  const r = row(DBf, "ba:ft1");
+  await ok("a full-time on-site job in Munich: kept, for Arman only (the AI said both), and posted with Full-time and where", () => {
+    assert.ok(["ready", "posted"].includes(r.status), `${r.status} ${r.why}`);
+    assert.equal(r.person, "arman");
+    const c = J.card(r, jf);
+    assert.match(c, /🧑‍💻 For Arman · 💼 Full-time/); assert.match(c, /🏠 Where: on-site in Munich/);
+  });
+  const ofDiba = { ...r, person: "diba" };
+  await ok("…while the same far-away job for someone else would still be left out", () =>
+    assert.equal(J.tooFar(ofDiba, JSON.parse(r.facts), jf), "on-site in München"));
 }
 
 console.log(`\nall ${pass} jobs checks passed`);
