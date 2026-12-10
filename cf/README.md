@@ -219,6 +219,11 @@ where each application stands, `/skills <id> + Power BI` keeps the skills list
 current (changes are kept in D1 and win over the config), `/jobreport` (and every Monday) shows what gets answers, what's due
 and the one skill most asked for. Open to everyone in the group.
 
+`jobs.xing: true` adds XING's job search: each person's searches in their
+cities (and all of Germany for whoever takes jobs `anywhere`), one search a
+tick; the description is read from each job's own page when it's matched.
+Many traditional German employers post there rather than on LinkedIn.
+
 A job found elsewhere: post its link in the jobs topic (or `/addjob <link>`;
 a name with it, like `arman https://…`, says whose it is). The bot reads the
 ad from the page - the schema.org JobPosting most job sites embed, else the
@@ -243,7 +248,12 @@ full-time): 📄 CV uses it for jobs of that kind, the base CV for the rest.
 Per person, `full_time: true` lets full-time jobs through for them (with
 `student_permit` on, everyone else stays on student jobs) and `anywhere:
 true` takes jobs in any city in Germany, on-site too. Every card says where
-the work happens (🏠 Where: from the ad, else the listing).
+the work happens (🏠 Where: from the ad, else the listing). Cover letters for full-time jobs offer full-time
+work for the long run, leave studies out, and say the person's
+`full_time_note` once (e.g. how their Blue Card would work). `full_time_wants`
+narrows which full-time jobs they take ("frontend / mobile roles only"); a
+full-time job matched to someone else as well is asked about again for just
+them.
 
 📄 CV (needs a base CV, see `npm run cv`): a one-page PDF of the person's CV
 for that job. The cheap model lists what the ad asks for that the CV doesn't

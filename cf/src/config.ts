@@ -45,6 +45,10 @@ export interface Person {
   full_time: boolean;
   /** Anywhere in Germany: any city, on-site too - not only their cities and remote jobs. */
   anywhere: boolean;
+  /** For full-time jobs: something every such cover letter says once, near the end (e.g. how their work permit works). */
+  full_time_note: string;
+  /** Which full-time jobs they take, if not all they want (e.g. "frontend / mobile only, no data roles"). */
+  full_time_wants: string;
 }
 
 export interface City { name: string; radius_km: number }
@@ -77,6 +81,7 @@ export interface Config {
     remote: boolean;
     arbeitnow: boolean;
     workingstudentjobs: boolean;   // workingstudentjobs.de: Werkstudent jobs and internships, with the German the employer asks for
+    xing: boolean;                 // XING's job search: each person's searches, one a tick (traditional German employers post there)
     people: Person[];
     // daily nudges to apply to one career-centered job (nudge.ts), one per person who has one; /nudge changes them
     nudges: { person: string; mention: string; at: string }[];
@@ -216,6 +221,8 @@ export function normalize(raw: unknown): Config {
       telegram: str(p.telegram).trim(),
       full_time: bool(p.full_time, false),
       anywhere: bool(p.anywhere, false),
+      full_time_note: str(p.full_time_note).trim(),
+      full_time_wants: str(p.full_time_wants).trim(),
       languages: [...new Set(["german", "english", ...list(p.languages).map((l) => l.toLowerCase())])],
     });
   });
@@ -234,6 +241,7 @@ export function normalize(raw: unknown): Config {
     remote: bool(j.remote, true),
     arbeitnow: bool(j.arbeitnow, true),
     workingstudentjobs: bool(j.workingstudentjobs, true),
+      xing: bool(j.xing, false),
     people,
     // jobs.nudge: {person, mention, at} (or a list of them), or nudge: {mention, at} on a person
     nudges: [...(Array.isArray(j.nudge) ? j.nudge : j.nudge ? [j.nudge] : []),

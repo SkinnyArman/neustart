@@ -26,6 +26,7 @@ import { xlsx } from "./xlsx.ts";
 import { nudgeCard, nudgeStep, setNudge } from "./nudge.ts";
 import { additions, check, cvText, fit, gapUser, GAP_SYSTEM, parseGaps, pickVersion, skillKey, tailorSystem, tailorUser, type Checked, type KnownSkills, type Level, type Mode } from "./cv.ts";
 import { cvPdf, type CvBase } from "./cvpdf.ts";
+import { unescapeHtml } from "./scraper.ts";
 import { adjustLetter, adPage, adText, learn, letterIssues, letterSystem, letterText, letterUser, parseLetter, placeDate, styleOf, type AdPage, type Letter } from "./letter.ts";
 import { letterPdf } from "./pdf.ts";
 import { introduce, topicOf } from "./topics.ts";
@@ -319,18 +320,21 @@ const whereRule = (j: Jobs) => {
   return `They live in ${live} and can work there on-site, or remotely from home. A job elsewhere in Germany fits only if it's fully remote or asks for presence rarely (a few days a month at most), or if it's hybrid in ${near}. Answer "none" with reason "on-site in <city>" if it needs regular presence anywhere else.` +
     (anywhere.length ? ` Except ${anywhere.join(" and ")}: they take jobs anywhere in Germany, on-site, hybrid or remote - for them any city fits.` : "");
 };
-export const matchPrompt = (j: Jobs) => MATCH(j);
-const MATCH = (j: Jobs) => {
+export const matchPrompt = (j: Jobs, active: string[] = ids(j)) => MATCH(j, active);
+const MATCH = (j: Jobs, active: string[] = ids(j)) => {
   const n = j.people.length;
   const q = (s: string) => JSON.stringify(s);
   const fors = [...ids(j), ...(n > 1 ? [everyone(j)] : []), "none"].map(q).join("|");
-  const ft = j.people.filter((p) => p.full_time).map((p) => p.name.toUpperCase());
-  const none = j.student_permit
+  // who's matched right now: when they all take full-time jobs, the student rule isn't in the prompt at all (it only confuses)
+  const searching = j.people.filter((p) => active.includes(p.id));
+  const ft = searching.filter((p) => p.full_time).map((p) => p.name.toUpperCase());
+  const allFullTime = searching.length > 0 && ft.length === searching.length;
+  const none = j.student_permit && !allFullTime
     ? (ft.length ? `${ft.join(" and ")} also take${ft.length === 1 ? "s" : ""} full-time jobs (kind "full-time"): a full-time job goes to them only, never to the others. ` : "") + `"none" for senior roles, unrelated work, roles needing far more experience than they have, roles requiring native German, and full-time jobs - including a regular job whose ad never says it's for students, part-time or an internship (in Germany those are full-time). Keep Werkstudent jobs, internships, thesis positions and jobs that say part-time is possible. If "none", give reason (max 8 words, "full-time" for full-time jobs) and leave the rest empty.`
     : `"none" for senior roles, unrelated work, roles needing far more experience than they have, and roles requiring native German. If "none", give reason (max 8 words) and leave the rest empty.`;
   return `You match German job ads to ${COUNT[n] ?? n} job seeker${n === 1 ? "" : "s"}.${j.situation ? ` ${j.situation}` : ""}
 
-${j.people.map((p) => `${p.name.toUpperCase()} wants: ${p.wants}${p.full_time ? " Also full-time jobs." : ""}${p.anywhere ? " Anywhere in Germany." : ""}`).join("\n")}
+${j.people.map((p) => `${p.name.toUpperCase()} wants: ${p.wants}${p.full_time ? (p.full_time_wants ? ` Also full-time jobs, but only these: ${p.full_time_wants}. Any other full-time job is "none" for them.` : " Also full-time jobs.") : ""}${p.anywhere ? " Anywhere in Germany." : ""}`).join("\n")}
 
 Return JSON only:
 {"for": ${fors}, "reason": string, "kind": "werkstudent"|"internship"|"thesis"|"part-time"|"full-time"|"other", "why": string, "gaps": [string], "german": string, "hours": string, "start": string, "deadline": string, "onsite": string, "lang": "de"|"en", "skills": [string]}
@@ -364,7 +368,16 @@ async function match(env: JobsEnv, j: Jobs, p: Record<string, Person>, row: JobR
     active.map((w) => `${p[w].name.toUpperCase()}: ${p[w].summary}\nSkills: ${p[w].skills.join(", ")}\n\n`).join("") +
     `=== JOB ===\nTitle: ${row.title}\nCompany: ${row.company}\nPlace: ${row.place}\nType: ${row.kind || "?"}\n\n` +
     text.slice(0, MATCH_CHARS);
-  const d = JSON.parse(await ai(env.OPENAI_API_KEY, env.FINDS_MODEL || "gpt-5.6-luna", MATCH(j), user) || "{}");
+  const d = JSON.parse(await ai(env.OPENAI_API_KEY, env.FINDS_MODEL || "gpt-5.6-luna", MATCH(j, active), user) || "{}");
+  // "none, full-time" for someone who takes full-time jobs: the old student rule talking - it's theirs, as a full-time job
+  const takesFullTime = active.filter((id) => byId(j, id)?.full_time);
+  if (d.for === "none" && /full[- ]?time|vollzeit/i.test(String(d.reason ?? "")) && takesFullTime.length) {
+    // asked again about only them, where the student rule isn't in the prompt at all
+    if (takesFullTime.length < active.length) return match(env, j, p, row, text, takesFullTime);
+    // asked about only them already: with full_time_wants a "none" can mean it isn't their kind of full-time job - keep it
+    if (!takesFullTime.some((id) => byId(j, id)?.full_time_wants)) d.for = takesFullTime.length === 1 ? takesFullTime[0] : takesFullTime.length === j.people.length && j.people.length > 1 ? everyone(j) : takesFullTime.join(",");
+    if (d.for !== "none") { d.kind = "full-time"; d.reason = ""; }
+  }
   const arr = (x: unknown, n: number) => (Array.isArray(x) ? x.map(String).filter(Boolean).slice(0, n) : []);
   // keep the answer to the people actually searching
   const all = everyone(j);
@@ -374,7 +387,13 @@ async function match(env: JobsEnv, j: Jobs, p: Record<string, Person>, row: JobR
   // full-time: only for whoever takes full-time jobs (the rest are bound to the student rules)
   if (j.student_permit && d.kind === "full-time" && who !== "none") {
     const all = peopleOf(j, who), ok = all.filter((id) => byId(j, id)?.full_time);
-    if (!ok.length) { who = "none"; d.reason = "full-time"; } else if (ok.length < all.length) who = ok.length === 1 ? ok[0] : ok.join(",");
+    if (!ok.length) { who = "none"; d.reason = "full-time"; }
+    else if (ok.length < all.length) {
+      // it was for someone else too: ask again about only them, so it's judged against what they want, not handed over
+      const again = active.filter((id) => ok.includes(id));
+      if (again.length < active.length) return match(env, j, p, row, text, again);
+      who = ok.length === 1 ? ok[0] : ok.join(",");
+    }
   }
   return {
     for: who,
@@ -487,9 +506,57 @@ async function collect(db: D1Database, store: Store, j: Jobs): Promise<string> {
     try { const [q, f] = await fetchWsj(store, j); found.push(...f); out.push(`workingstudentjobs ${q}`); await noteOk(store, "jobs_wsj", f.length); }
     catch (e: any) { out.push(`workingstudentjobs: ${e?.message ?? e}`); await noteError(store, "jobs_wsj", e); }
   }
+  if (j.xing) {
+    try { const [q, f] = await fetchXing(store, j, active); found.push(...f); out.push(`XING ${q}`); await noteOk(store, "jobs_xing", f.length); }
+    catch (e: any) { out.push(`XING: ${e?.message ?? e}`); await noteError(store, "jobs_xing", e); }
+  }
   if (!found.length) return out.join(" + ") + ": nothing";
   const { fresh, keep } = await saveFound(db, j, active, found);
   return `${out.join(" + ")}: ${found.length} found, ${fresh} new, ${keep} to match`;
+}
+
+// ---------------------------------------------------------------- XING
+// XING's public job search (no login): a page of up to 20 result cards a
+// search; each card has the title, company, place and the kind of job. The
+// description comes later, from the job's own page (a schema.org JobPosting),
+// when the job is matched.
+const XING = "https://www.xing.com";
+const XING_KIND = /^(vollzeit|teilzeit|werkstudent|praktikum|minijob|freelance|freiberuf|ausbildung|duales studium|befristet|unbefristet|festanstellung|full[- ]?time|part[- ]?time|internship)/i;
+
+/** The jobs on a XING search page. wide: a search in all of Germany. */
+export function parseXing(html: string, wide = false): Found[] {
+  const out: Found[] = [];
+  for (const card of html.split('data-testid="job-search-result"').slice(1)) {
+    const c = card.slice(0, 15000);
+    const link = /href="(\/jobs\/[a-z0-9-]+-(\d{6,}))"/.exec(c);
+    if (!link) continue;
+    const title = unescapeHtml(/href="\/jobs\/[^"]+"[^>]*aria-label="([^"]+)"/.exec(c)?.[1] ?? "").trim();
+    if (!title) continue;
+    const texts = [...c.matchAll(/>([^<>]{2,160})</g)].map((m) => unescapeHtml(m[1]).replace(/\s+/g, " ").trim()).filter(Boolean);
+    const at = texts.indexOf(title);
+    const company = unescapeHtml(/<img alt="" aria-label="([^"]+)"/.exec(c)?.[1] ?? "").trim() || (at >= 0 ? texts[at + 1] ?? "" : "");
+    const after = at >= 0 ? texts.slice(at + 1) : texts;
+    const place = after.find((t) => t !== company && !XING_KIND.test(t) && !/€|^\+ \d|vor \d|^job merken|bewerben/i.test(t)) ?? "";
+    const kind = after.find((t) => XING_KIND.test(t)) ?? "";
+    out.push({ id: `xi:${link[2]}`, source: "XING", title: title.slice(0, 300), company: company.slice(0, 200), place: place.slice(0, 200),
+      url: `${XING}${link[1]}`, remote: /remote|homeoffice|home office/i.test(c), kind: kind.slice(0, 100), wide });
+  }
+  return out;
+}
+
+/** One XING search a tick, in turn: each person's searches in their cities (and all of Germany for whoever takes jobs anywhere). */
+async function fetchXing(store: Store, j: Jobs, active: string[]): Promise<[string, Found[]]> {
+  const searches = searchesFor(j, active).filter((q) => q.wo || q.any);
+  if (!searches.length) return ["", []];
+  const i = Number((await store.kvGet("jobs_xing_q")) ?? 0) % searches.length;
+  const q = searches[i];
+  await store.kvSet("jobs_xing_q", String((i + 1) % searches.length));
+  const u = new URL(`${XING}/jobs/search`);
+  u.searchParams.set("keywords", q.q);
+  if (q.wo) u.searchParams.set("location", q.wo);
+  const r = await fetch(u.toString(), { headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36", "Accept-Language": "de-DE,de;q=0.9" } });
+  if (!r.ok) throw new Error(`XING ${r.status}`);
+  return [`"${q.q}" ${q.wo || "Germany"}`, parseXing(await r.text(), !q.wo)];
 }
 
 /** The ids and same-job keys among these that are stored already. */
@@ -587,7 +654,7 @@ async function assess(env: JobsEnv, store: Store, tg: Telegram, j: Jobs): Promis
   let ok = 0, none = 0;
   for (const row of results) {
     try {
-      const text = row.text ?? (row.id.startsWith("ba:") ? await detailsBA(row.id) : "");
+      const text = row.text ?? (row.id.startsWith("ba:") ? await detailsBA(row.id) : row.id.startsWith("xi:") ? (await adPage(row.url))?.text ?? "" : "");
       const f = await match(env, j, p, row, text, active);
       await aiWorked(store);
       if (f.for === "none") { none++; await setJob(db, row.id, { status: "skipped", why: `ai: ${f.reason || "not a fit"}`, text: text ? text.slice(0, 6000) : null }); continue; }
@@ -1422,6 +1489,9 @@ async function cvButton(env: JobsEnv, store: Store, tg: Telegram, cfg: Config, r
   await tg.sendFile(file, pdf, "application/pdf", { ...where, caption: caption.slice(0, 1024), parse_mode: "HTML", ...(s.msg ? { reply_to_message_id: s.msg } : {}) });
 }
 
+const FULL_TIME_AVAILABILITY = "available immediately and long-term, full-time (say exactly that, e.g. \"ab sofort und langfristig in Vollzeit\"). " +
+  "This is a full-time application: never mention studies, a master's, a degree in progress, being a student or student working hours anywhere in the letter";
+
 /** What's kept of a person's letter for a job: the letter, its message and PDF, the ad it was written from, and what they asked for. */
 interface SavedLetter { l: Letter; pdf?: number | null; msg?: number | null; text?: string; notes?: string[] }
 
@@ -1431,8 +1501,12 @@ async function letterButton(env: JobsEnv, store: Store, tg: Telegram, cfg: Confi
   // a job near another of their cities: the letter says that city, its letterhead and its place and date too
   const p0 = (await people(store, j))[w];
   const pl = asIn(p0, placeFor(p0, row));
-  // a full-time job: the letter offers full-time work, not the student hours
-  const p = row.facts && JSON.parse(row.facts).kind === "full-time" ? { ...pl, availability: "available immediately for a full-time position" } : pl;
+  // a full-time job: the letter offers full-time work for the long run, and isn't a student's letter -
+  // no studies, no degree in progress, no student hours (the degree is on the CV, at the bottom)
+  // and what they want every full-time letter to say (their full_time_note), once, near the end
+  const p = row.facts && JSON.parse(row.facts).kind === "full-time"
+    ? { ...pl, availability: FULL_TIME_AVAILABILITY + (pl.full_time_note ? `. Also say this once, in the letter's language, in the last paragraph: ${pl.full_time_note}` : "") }
+    : pl;
   const key = `letter:${row.id}:${w}`;
   const saved: SavedLetter | null = JSON.parse((await store.kvGet(key)) ?? "null");
   const cheap = env.FINDS_MODEL || "gpt-5.6-luna";
@@ -1629,7 +1703,9 @@ export function parseJobLink(text: string, j: Jobs, command = false): { url: str
   const url = m[0].replace(/[).,;!?]+$/, "");
   const rest = text.replace(m[0], " ").replace(ADD_JOB, " ").split(/\s+/).map((w) => w.replace(/[:,.!]+$/, "").toLowerCase()).filter(Boolean);
   let who: string | null = null;
-  for (const w of rest) {
+  for (const w0 of rest) {
+    if (/^(for|für|fuer|to|an)$/.test(w0)) continue;            // "for arman https://…"
+    const w = w0.replace(/['’]s$/, "");                          // "arman's"
     const p = j.people.find((x) => x.id.toLowerCase() === w || x.name.toLowerCase() === w);
     if (p && !who) who = p.id;
     else if (!command) return null;                 // other words: talk about a link, not a job to add
@@ -1683,7 +1759,9 @@ async function addJobFromLink(env: JobsEnv, store: Store, tg: Telegram, cfg: Con
   const id = await linkId(link.url);
   // already here, and still current: its card again, nothing new
   const old = await db.prepare("SELECT * FROM jobs WHERE id=? OR url=?").bind(id, link.url).first<JobRow>();
-  if (old && !["new", "ready", "skipped", "expired"].includes(old.status)) {
+  // sent again with a name it isn't for yet, and nobody applied: added again for that one
+  const forSomeoneElse = !!old && !!link.who && !peopleOf(j, old.person).includes(link.who) && !TRACKED.includes(old.status);
+  if (old && !forSomeoneElse && !["new", "ready", "skipped", "expired"].includes(old.status)) {
     const sent = await tg.send(`📌 <i>Already in the bot (${esc(STATUS[old.status] ?? old.status)}):</i>\n\n${TRACKED.includes(old.status) ? trackerCard(old, j) : card(old, j)}`,
       { ...tg.keyboard(jobKeyboard(old, j)), ...where, ...reply });
     if (["posted", "approved"].includes(old.status)) await setJob(db, old.id, { msg_id: sent?.result?.message_id ?? null });

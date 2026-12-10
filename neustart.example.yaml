@@ -58,6 +58,8 @@ finds:
 #  JOBS - the Bundesagentur's Jobbörse and Arbeitnow
 # ============================================================
 jobs:
+  # xing: true            # XING's job search too (one search a tick); off unless set
+
   # On a student residence permit: Werkstudent jobs and internships first,
   # full-time jobs left out (the permit doesn't cover them).
   student_permit: true
@@ -85,6 +87,8 @@ jobs:
       # telegram: "@alex"    # their Telegram account (@username or user id): /waitinglist shows their own
       # full_time: true      # full-time jobs too, even with student_permit (only for them)
       # anywhere: true       # any city in Germany, on-site too - not only their cities and remote
+      # full_time_wants: "frontend / mobile roles only" # which full-time jobs (default: all they want)
+      # full_time_note: "…" # said once in every full-time cover letter (e.g. how their work permit works)
       # city: Leipzig        # the letters' place and date (default: the top-level city)
       # local:               # a job in or near these towns: its CV and letter say Halle instead
       #   Halle: [Halle, Merseburg]

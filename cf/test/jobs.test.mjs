@@ -96,6 +96,11 @@ globalThis.fetch = async (url, init = {}) => {
     // a full-time job: the "AI" says both, the code keeps it for whoever takes full-time jobs
     if (/Vollzeit|Full[- ]?time/i.test(title)) {
       net.calls.push(title);
+      // a full-time data job: "both" while Diba is asked too; asked about only Arman (frontend full-time only), none
+      if (/Data/.test(title) && !/DIBA/.test(user.split("=== JOB ===")[0]))
+        return Response.json({ choices: [{ message: { content: JSON.stringify({ for: "none", reason: "data role, not frontend" }) } }] });
+      if (net.ftNone && /DIBA/.test(user.split("=== JOB ===")[0]))
+        return Response.json({ choices: [{ message: { content: JSON.stringify({ for: "none", reason: "full-time" }) } }] });
       return Response.json({ choices: [{ message: { content: JSON.stringify({ for: "both", kind: "full-time", why: "React work", gaps: [], german: "", hours: "40 h", start: "", deadline: "", onsite: "on-site in Munich", lang: "de", skills: ["React"] }) } }] });
     }
     net.calls.push(title);
@@ -1476,7 +1481,8 @@ console.log("\n19. a job near another of their cities: its letter and CV say tha
 
 console.log("\n20. full-time, anywhere in Germany: for one person only");
 {
-  const FT = { ...CONFIG, jobs: { ...CONFIG.jobs, student_permit: true, remote: true, people: CONFIG.jobs.people.map((p) => p.id === "arman" ? { ...p, full_time: true, anywhere: true, active: true } : p) } };
+  const FT = { ...CONFIG, jobs: { ...CONFIG.jobs, student_permit: true, remote: true, people: CONFIG.jobs.people.map((p) => p.id === "arman"
+    ? { ...p, full_time: true, anywhere: true, active: true, full_time_wants: "frontend or mobile roles only", full_time_note: "they would apply for an EU Blue Card; no labour-market test is needed" } : p) } };
   const jf = normalize(FT).jobs, jno = normalize({ ...FT, jobs: { ...FT.jobs, people: CONFIG.jobs.people } }).jobs;
   await ok("the config: full_time and anywhere per person, off unless set", () => {
     assert.deepEqual(jf.people.map((p) => [p.id, p.full_time, p.anywhere]), [["diba", false, false], ["arman", true, true]]);
@@ -1513,9 +1519,87 @@ console.log("\n20. full-time, anywhere in Germany: for one person only");
     const c = J.card(r, jf);
     assert.match(c, /🧑‍💻 For Arman · 💼 Full-time/); assert.match(c, /🏠 Where: on-site in Munich/);
   });
+  // ✍️ on that full-time job: a letter that doesn't sound like a student's
+  DBf.raw.prepare("UPDATE jobs SET status='posted', msg_id=1901 WHERE id='ba:ft1'").run();
+  net.tg = [];
+  await worker.fetch(new Request("https://w/", { method: "POST", headers: { "X-Telegram-Bot-Api-Secret-Token": "s", "Content-Type": "application/json" },
+    body: JSON.stringify({ callback_query: { id: "q", data: "jb:letter:arman:ba:ft1", from: { id: 555 }, message: { chat: { id: -100 }, message_id: 1901 } } }) }), Ef);
+  await ok("✍️ on a full-time job: the letter offers full-time work for the long run and is told to leave the studies out", () => {
+    const sys = net.letters.at(-1).sys;
+    assert.match(sys, /available immediately and long-term, full-time/); assert.match(sys, /never mention studies, a master's/);
+    assert.doesNotMatch(sys, /20 hours a week/);
+  });
+  await ok("…and says their full_time_note once, in the last paragraph (here: the Blue Card)", () =>
+    assert.match(net.letters.at(-1).sys, /Also say this once, in the letter's language, in the last paragraph: they would apply for an EU Blue Card/));
+  await ok("the matcher's instructions: with only full-time takers being matched, no 'full-time is none' rule at all", () => {
+    assert.doesNotMatch(J.matchPrompt(jf, ["arman"]), /full-time jobs - including a regular job/);
+    assert.match(J.matchPrompt(jf, ["diba", "arman"]), /ARMAN also takes full-time jobs/);
+    assert.match(J.matchPrompt(jf, ["diba"]), /full-time jobs - including a regular job/);
+  });
+  // the "AI" says none, full-time (the old student rule) for a job Arman sent: asked again about him only
+  net.ftNone = true;
+  DBf.raw.prepare("INSERT INTO jobs (id, dkey, source, title, company, place, url, remote, kind, text, status, first_seen, wide) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
+    .run("ba:ft2", "ft2", "Jobbörse", "React Frontend Developer (Vollzeit)", "Shop GmbH", "Berlin", "https://x/ft2", 0, "",
+      "Wir suchen einen React Frontend Developer mit TypeScript. ".repeat(12), "new", t0, 0);
+  for (let i = 0; i < 12 && row(DBf, "ba:ft2").status === "new"; i++) await J.jobsStep(Ef, stf, tg);
+  net.ftNone = false;
+  await ok("'none, full-time' from the AI for someone who takes full-time jobs: asked again about them, and it's theirs as a full-time job", () => {
+    const r2 = row(DBf, "ba:ft2");
+    assert.ok(["ready", "posted"].includes(r2.status), `${r2.status} ${r2.why}`);
+    assert.equal(r2.person, "arman"); assert.equal(JSON.parse(r2.facts).kind, "full-time");
+  });
+  await ok("full_time_wants: the matcher is told which full-time jobs they take, and that any other is none for them", () =>
+    assert.match(J.matchPrompt(jf, ["diba", "arman"]), /Also full-time jobs, but only these: frontend or mobile roles only\. Any other full-time job is "none" for them/));
+  DBf.raw.prepare("INSERT INTO jobs (id, dkey, source, title, company, place, url, remote, kind, text, status, first_seen, wide) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
+    .run("ba:ft3", "ft3", "Jobbörse", "Data Analyst (Vollzeit)", "Zahlen GmbH", "Berlin", "https://x/ft3", 0, "",
+      "Wir suchen einen Data Analyst mit SQL und Power BI in Vollzeit. ".repeat(12), "new", t0, 0);
+  for (let i = 0; i < 12 && row(DBf, "ba:ft3").status === "new"; i++) await J.jobsStep(Ef, stf, tg);
+  await ok("a full-time data job the AI gave both: asked again about only Arman, and it's not his kind of full-time job - left out", () => {
+    const r3 = row(DBf, "ba:ft3");
+    assert.notEqual(r3.person, "arman"); assert.ok(!["ready", "posted"].includes(r3.status), `${r3.status} ${r3.person}`);
+  });
   const ofDiba = { ...r, person: "diba" };
   await ok("…while the same far-away job for someone else would still be left out", () =>
     assert.equal(J.tooFar(ofDiba, JSON.parse(r.facts), jf), "on-site in München"));
+}
+
+console.log("\n21. XING: a search a tick, the description from the job's page");
+{
+  const card = (id, title, company, place, kind) => `<li><article data-xds="Card" data-testid="job-search-result" aria-label="${title}. Klicke zum Öffnen">` +
+    `<a href="/jobs/berlin-${id}" tabindex="0" aria-label="${title}" target="_blank"></a><img alt="" aria-label="${company}" src="x"/>` +
+    `<h2>${title}</h2><p>${company}</p><p>${place}</p><span>+ 0 weitere</span><span>${kind}</span><span>49.000&nbsp;€</span><span>Job merken</span></article></li>`;
+  const PAGE = `<html><body><ul>${card("frontend-entwickler-111111111", "Frontend Entwickler (m/w/d)", "Druckerei Müller GmbH &amp; Co. KG", "Berlin", "Vollzeit")}` +
+    `${card("werkstudent-data-222222222", "Werkstudent Data Analytics (m/w/d)", "Stadtwerke Test", "Berlin", "Werkstudent")}</ul></body></html>`;
+  await ok("a search page: each card's id, title, company (HTML entities decoded), place and kind", () => {
+    const f = J.parseXing(PAGE);
+    assert.deepEqual(f.map((x) => [x.id, x.title, x.company, x.place, x.kind, x.source]), [
+      ["xi:111111111", "Frontend Entwickler (m/w/d)", "Druckerei Müller GmbH & Co. KG", "Berlin", "Vollzeit", "XING"],
+      ["xi:222222222", "Werkstudent Data Analytics (m/w/d)", "Stadtwerke Test", "Berlin", "Werkstudent", "XING"]]);
+    assert.equal(f[0].url, "https://www.xing.com/jobs/berlin-frontend-entwickler-111111111");
+    assert.equal(J.parseXing(PAGE, true)[0].wide, true);
+  });
+  const [DBx, stx, Ex] = await fresh({ ...CONFIG, jobs: { ...CONFIG.jobs, xing: true, workingstudentjobs: false } });
+  const f0 = globalThis.fetch, asked = [];
+  const JOBPAGE = `<html><script type="application/ld+json">${JSON.stringify({ "@type": "JobPosting", title: "Werkstudent Data Analytics (m/w/d)",
+    hiringOrganization: { name: "Stadtwerke Test" }, description: "<p>Du baust Dashboards mit SQL und Python für unsere Netze.</p>".repeat(10) })}</script></html>`;
+  globalThis.fetch = async (u, i) => {
+    u = String(u);
+    if (u.startsWith("https://www.xing.com/jobs/search")) { asked.push(u); return new Response(PAGE, { headers: { "content-type": "text/html" } }); }
+    if (u.startsWith("https://www.xing.com/jobs/")) { asked.push(u); return new Response(JOBPAGE, { headers: { "content-type": "text/html" } }); }
+    return f0(u, i);
+  };
+  await J.jobsStep(Ex, stx, tg);                                  // makes the table (and the first search)
+  for (let i = 0; i < 12 && !(DBx.raw.prepare("SELECT status FROM jobs WHERE id='xi:222222222'").get()?.status ?? "new").match(/ready|posted|skipped/); i++) await J.jobsStep(Ex, stx, tg);
+  globalThis.fetch = f0;
+  const r = row(DBx, "xi:222222222");
+  await ok("with xing: on, a tick searches XING (one search, a person's term in their city), stores what it finds", () => {
+    assert.ok(asked.some((u) => /\/jobs\/search\?keywords=.+&location=/.test(u)));
+    assert.equal(r.source, "XING"); assert.equal(r.company, "Stadtwerke Test");
+  });
+  await ok("…and when matching, the job's description comes from its page", () => {
+    assert.ok(asked.includes("https://www.xing.com/jobs/berlin-werkstudent-data-222222222"));
+    assert.match(r.text, /Dashboards mit SQL und Python/);
+  });
 }
 
 console.log(`\nall ${pass} jobs checks passed`);
