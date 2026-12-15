@@ -59,6 +59,10 @@ finds:
 # ============================================================
 jobs:
   # xing: true            # XING's job search too (one search a tick); off unless set
+  # erasmus:               # internships abroad, for whoever has erasmus: set (npm run erasmus)
+  #   countries: [Netherlands, Spain]   # default: every Erasmus+ programme country but Germany
+  #   searches: ["data intern", "machine learning intern"]   # default: data intern, software intern
+  #   university: "TU Example"   # the traineeship goes through it; letters name it (default: "their university")
 
   # On a student residence permit: Werkstudent jobs and internships first,
   # full-time jobs left out (the permit doesn't cover them).
@@ -89,6 +93,8 @@ jobs:
       # anywhere: true       # any city in Germany, on-site too - not only their cities and remote
       # full_time_wants: "frontend / mobile roles only" # which full-time jobs (default: all they want)
       # full_time_note: "…" # said once in every full-time cover letter (e.g. how their work permit works)
+      # erasmus: "data or software internships"  # paid internships abroad too, for an Erasmus+ traineeship
+      #                      # (or true): searched with npm run erasmus, see cf/README.md
       # city: Leipzig        # the letters' place and date (default: the top-level city)
       # local:               # a job in or near these towns: its CV and letter say Halle instead
       #   Halle: [Halle, Merseburg]

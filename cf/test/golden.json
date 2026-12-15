@@ -13504,7 +13504,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 1,
-    "was": "{\"status\":\"posted\",\"person\":\"diba\"}"
+    "was": "{\"status\":\"posted\",\"person\":\"diba\"}",
+    "abroad": 0
    },
    {
     "id": "an:web-cottbus",
@@ -13531,7 +13532,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": "{\"status\":\"posted\",\"person\":\"arman\"}"
+    "was": "{\"status\":\"posted\",\"person\":\"arman\"}",
+    "abroad": 0
    },
    {
     "id": "ba:10001",
@@ -13558,7 +13560,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": "{\"status\":\"posted\",\"person\":\"diba\"}"
+    "was": "{\"status\":\"posted\",\"person\":\"diba\"}",
+    "abroad": 0
    },
    {
     "id": "ba:10002",
@@ -13585,7 +13588,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10004",
@@ -13612,7 +13616,8 @@
     "checked_at": 1794207180,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10005",
@@ -13639,7 +13644,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10006",
@@ -13666,7 +13672,8 @@
     "checked_at": 1794207180,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10008",
@@ -13693,7 +13700,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10009",
@@ -13720,7 +13728,8 @@
     "checked_at": 1794207780,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10010",
@@ -13747,7 +13756,8 @@
     "checked_at": 1794207780,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10011",
@@ -13774,7 +13784,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": "{\"status\":\"posted\",\"person\":\"both\"}"
+    "was": "{\"status\":\"posted\",\"person\":\"both\"}",
+    "abroad": 0
    },
    {
     "id": "ba:10012",
@@ -13801,7 +13812,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    }
   ],
   "kv": [
@@ -14620,7 +14632,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 1,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "an:web-cottbus",
@@ -14647,7 +14660,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10001",
@@ -14674,7 +14688,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10002",
@@ -14701,7 +14716,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10004",
@@ -14728,7 +14744,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10005",
@@ -14755,7 +14772,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10006",
@@ -14782,7 +14800,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10008",
@@ -14809,7 +14828,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10009",
@@ -14836,7 +14856,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10010",
@@ -14863,7 +14884,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10011",
@@ -14890,7 +14912,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10012",
@@ -14917,7 +14940,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    }
   ],
   "kv": [
@@ -15578,7 +15602,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 1,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "an:web-cottbus",
@@ -15605,7 +15630,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10001",
@@ -15632,7 +15658,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10002",
@@ -15659,7 +15686,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10004",
@@ -15686,7 +15714,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10005",
@@ -15713,7 +15742,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10006",
@@ -15740,7 +15770,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10008",
@@ -15767,7 +15798,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10009",
@@ -15794,7 +15826,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10010",
@@ -15821,7 +15854,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10011",
@@ -15848,7 +15882,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    },
    {
     "id": "ba:10012",
@@ -15875,7 +15910,8 @@
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
-    "was": null
+    "was": null,
+    "abroad": 0
    }
   ],
   "kv": [

@@ -18,7 +18,7 @@
 // jobs_skills:<id> once changed with /skills), never in this public repo.
 
 import { aiFailed, aiWorked } from "./aikey.ts";
-import { loadConfig, NO_CONFIG, slugify, type Config, type Person } from "./config.ts";
+import { ERASMUS_DEFAULT, loadConfig, NO_CONFIG, slugify, type Config, type Person } from "./config.ts";
 import { fmtLeft } from "./settings.ts";
 import type { Store } from "./store.ts";
 import { esc, inTopic, type Button, type Telegram } from "./telegram.ts";
@@ -72,6 +72,8 @@ export interface JobsEnv {
   OPENAI_API_KEY: string;
   OPENAI_MODEL: string;      // cover letters
   FINDS_MODEL?: string;      // matching (the budget model)
+  ADZUNA_APP_ID?: string;    // internships abroad from Adzuna's API (free key: developer.adzuna.com)
+  ADZUNA_APP_KEY?: string;
 }
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -118,6 +120,24 @@ export function jobRejectReason(title: string, j: Jobs, active: string[] = ids(j
   return null;
 }
 
+// ---------------------------------------------------------------- internships abroad (Erasmus+)
+/** Who takes internships abroad, of the people searching. */
+export const abroadPeople = (j: Jobs, active: string[] = ids(j)) => j.people.filter((p) => active.includes(p.id) && p.erasmus);
+const IN_GERMANY = /\b(germany|deutschland)\b/i;
+/**
+ * Why an internship found abroad is clearly not one: nobody searching takes
+ * internships abroad, it's in Germany after all (an Erasmus+ traineeship has
+ * to be outside it), or the title is senior, an apprenticeship or freelance.
+ */
+export function abroadRejectReason(title: string, place: string, j: Jobs, active: string[] = ids(j)): string | null {
+  const t = title.toLowerCase();
+  if (!abroadPeople(j, active).length) return "nobody searching takes internships abroad";
+  if (IN_GERMANY.test(place)) return "in Germany (Erasmus+ is abroad)";
+  if (SENIOR.test(t)) return "senior or lead role";
+  if (/\b(ausbildung|apprentice(ship)?|freelance|volunteer|unpaid)\b/.test(t)) return "apprenticeship, freelance or unpaid";
+  return null;
+}
+
 /** Same job from another source: company + title, without legal forms and (m/w/d). */
 export const dedupeKey = (company: string, title: string) =>
   (company.toLowerCase().replace(/\b(gmbh|ag|se|kg|co|mbh|ug|e\.v|inc|ltd)\b|[^\p{L}\d]+/gu, "") + "|" +
@@ -146,6 +166,7 @@ const COLUMNS: Record<string, string> = {
   approved_at: "INTEGER",        // put on the waiting list (🔖 Apply later)
   wide: "INTEGER",               // found by an all-of-Germany search (remote ones): its place gets checked
   was: "TEXT",                   // JSON {status, person} before the last button: what ↩️ Undo goes back to
+  abroad: "INTEGER",             // an internship outside Germany, for an Erasmus+ traineeship (scripts/linkedin.mjs --erasmus)
 };
 const ready = new WeakSet<D1Database>();
 async function ensureTable(db: D1Database) {
@@ -165,7 +186,7 @@ export interface JobRow {
   url: string; remote: number; kind: string | null; text: string | null; status: string;
   why: string | null; person: string | null; facts: string | null; attempts: number;
   first_seen: number; posted_at: number | null; applied_at: number | null;
-  replied_at: number | null; reminded: number; msg_id: number | null; approved_at?: number | null; was?: string | null; wide?: number | null;
+  replied_at: number | null; reminded: number; msg_id: number | null; approved_at?: number | null; was?: string | null; wide?: number | null; abroad?: number | null;
 }
 interface Facts {
   for: string;   // a person's id, everyone ("both"/"all"), some ("a,b"), or "none"
@@ -173,6 +194,8 @@ interface Facts {
   gaps: string[]; german: string; hours: string; start: string; deadline: string; onsite?: string;
   lang: string; skills: string[];
   seen?: number;   // how many characters of the ad the matcher read
+  // internships abroad only
+  country?: string; pay?: string; duration?: string;
 }
 
 const setJob = (db: D1Database, id: string, f: Record<string, unknown>) => {
@@ -191,7 +214,7 @@ async function takeLock(db: D1Database): Promise<boolean> {
 }
 
 // ---------------------------------------------------------------- fetching
-interface Found { id: string; source: string; title: string; company: string; place: string; url: string; remote: boolean; kind: string; text?: string; wide?: boolean }
+interface Found { id: string; source: string; title: string; company: string; place: string; url: string; remote: boolean; kind: string; text?: string; wide?: boolean; abroad?: boolean }
 
 // ---------------------------------------------------------------- workingstudentjobs.de
 // A public JSON feed of Werkstudent jobs and internships: the newest 100 per
@@ -405,6 +428,58 @@ async function match(env: JobsEnv, j: Jobs, p: Record<string, Person>, row: JobR
   };
 }
 
+/**
+ * The matcher for internships abroad: one an Erasmus+ traineeship can be.
+ * Their own rules, not the German ones: full-time is the point (a traineeship
+ * is full-time, at least 2 months), the place is outside Germany, and pay
+ * matters - unpaid ones are left out, unknown pay is kept and says so.
+ */
+export const abroadPrompt = (j: Jobs, active: string[] = ids(j)) => {
+  const who = abroadPeople(j, active);
+  const fors = [...who.map((p) => p.id), "none"].map((x) => JSON.stringify(x)).join("|");
+  return `You match internship ads from across Europe to ${COUNT[who.length] ?? who.length} student${who.length === 1 ? "" : "s"} at a German university${j.erasmus.university ? ` (${j.erasmus.university})` : ""} who want a paid internship abroad, funded as an Erasmus+ traineeship: full-time on-site work in another country for at least 2 months (usually 3-6).
+
+${who.map((p) => `${p.name.toUpperCase()} wants: ${p.erasmus === ERASMUS_DEFAULT ? `${p.erasmus}. Their field: ${p.wants}` : p.erasmus}`).join("\n")}
+
+Return JSON only:
+{"for": ${fors}, "reason": string, "why": string, "gaps": [string], "german": string, "start": string, "deadline": string, "onsite": string, "lang": "de"|"en", "skills": [string], "country": string, "pay": string, "duration": string}
+
+for: who should apply. "none" if it isn't an internship or traineeship a student can do (a regular job, a graduate programme for those who already finished, a thesis-only position), if it's unpaid or pays only expenses, if it's shorter than 2 months, if it's in Germany, if it's fully remote (Erasmus+ needs them there in person), if it's senior or needs far more experience, if it's unrelated to what they want, or if it needs a language they don't speak (they speak English${who.some((p) => p.languages.length > 2) ? " and German, plus: " + [...new Set(who.flatMap((p) => p.languages.slice(2)))].join(", ") : " and German"}). Also "none" if it's only for students of one country's own universities or only for EU citizens. If "none", give reason (max 8 words) and leave the rest empty.
+why: one line, under 110 characters, why it fits that person - name the concrete overlap.
+gaps: 0-3 short things the ad asks for that the profile doesn't show, each with a hint how to cover it if there is one.
+german: the German level the ad needs, short ("not needed" if it doesn't ask). start/deadline: as stated, else "". lang: the ad's language ("en" for English).
+onsite: where the work happens, short: "on-site in Amsterdam", "hybrid, Dublin". country: the country, in English ("Netherlands").
+pay: what it pays as the ad says it, short ("€1,600/month", "paid, amount not stated"); "not stated" if the ad doesn't say.
+duration: how long, as stated ("6 months", "3-6 months"); "" if not stated.
+skills: up to 8 concrete skills/tools the ad asks for, short canonical names.
+Never invent facts about the people or the job.`;
+};
+
+async function matchAbroad(env: JobsEnv, j: Jobs, p: Record<string, Person>, row: JobRow, text: string, active: string[]): Promise<Facts> {
+  const who = abroadPeople(j, active).map((x) => x.id);
+  if (!who.length) return { for: "none", reason: "nobody searching takes internships abroad", kind: "internship", why: "", gaps: [], german: "", hours: "", start: "", deadline: "", lang: "en", skills: [] };
+  const user =
+    `Searching right now: ${who.map((w) => p[w].name.toUpperCase()).join(" and ")} only - never return anyone else.\n\n` +
+    who.map((w) => `${p[w].name.toUpperCase()}: ${p[w].summary}\nSkills: ${p[w].skills.join(", ")}\n\n`).join("") +
+    `=== INTERNSHIP ===\nTitle: ${row.title}\nCompany: ${row.company}\nPlace: ${row.place}\nType: ${row.kind || "?"}\n\n` +
+    (text ? text.slice(0, MATCH_CHARS) : "(only the title, company and place so far - judge on those; pay and duration are then \"not stated\")");
+  const d = JSON.parse(await ai(env.OPENAI_API_KEY, env.FINDS_MODEL || "gpt-5.6-luna", abroadPrompt(j, active), user) || "{}");
+  const arr = (x: unknown, n: number) => (Array.isArray(x) ? x.map(String).filter(Boolean).slice(0, n) : []);
+  const s = (x: unknown, n: number) => String(x ?? "").slice(0, n);
+  let to = typeof d.for === "string" && who.includes(d.for) ? d.for : "none";
+  // the place says Germany after all: never an Erasmus+ traineeship
+  if (to !== "none" && IN_GERMANY.test(`${row.place} ${d.country ?? ""}`)) { to = "none"; d.reason = "in Germany (Erasmus+ is abroad)"; }
+  if (to !== "none" && /^unpaid\b/i.test(s(d.pay, 60).trim())) { to = "none"; d.reason = "unpaid"; }
+  return {
+    for: to, reason: s(d.reason, 80), kind: "internship",
+    why: s(d.why, 140), gaps: arr(d.gaps, 3).map((g) => g.slice(0, 110)),
+    german: s(d.german, 40), hours: "", start: s(d.start, 60), deadline: s(d.deadline, 60), onsite: s(d.onsite, 80),
+    lang: d.lang === "de" ? "de" : "en", skills: arr(d.skills, 8),
+    country: s(d.country, 40), pay: s(d.pay, 60) || "not stated", duration: s(d.duration, 40),
+    seen: Math.min(text.length, MATCH_CHARS),
+  };
+}
+
 // The requirements are often far down an ad: the matcher reads this much of it.
 const MATCH_CHARS = 5000, REGAP_PER_TICK = 2;
 /**
@@ -427,12 +502,19 @@ async function regap(env: JobsEnv, store: Store, tg: Telegram, j: Jobs): Promise
   for (const row of results) {
     const was: Facts = JSON.parse(row.facts!);
     let f: Facts;
-    try { f = await match(env, j, p, row, row.text!, active); await aiWorked(store); }
+    try { f = row.abroad ? await matchAbroad(env, j, p, row, row.text!, active) : await match(env, j, p, row, row.text!, active); await aiWorked(store); }
     catch (e: any) {
       if (/OpenAI/.test(String(e?.message))) await aiFailed(store, tg, e);
       console.error(`regap failed for ${row.id}:`, e?.message ?? e);
       // don't try this one every tick: counted as read
       await setJob(env.DB, row.id, { facts: JSON.stringify({ ...was, seen: Math.min(row.text!.length, MATCH_CHARS) }) });
+      continue;
+    }
+    // an internship abroad first judged on its title alone: the full ad can show it's unpaid, too short or not one at all
+    if (row.abroad && f.for === "none" && row.status !== "approved") {
+      if (row.msg_id) try { await tg.deleteMessage(row.msg_id); } catch { /* gone, or older than 48 h */ }
+      await setJob(env.DB, row.id, { status: "skipped", why: `ai: ${f.reason || "not a fit"}`, msg_id: null });
+      n++;
       continue;
     }
     const facts = { ...f, for: was.for, reason: was.reason, kind: was.kind || f.kind, why: was.why || f.why };
@@ -462,7 +544,7 @@ export async function jobsStep(env: JobsEnv, store: Store, tg: Telegram): Promis
       `in ${esc(where(j))}, each with who it fits, the gaps, and buttons to track the application.\n\n` +
       `/jobs - the board · /skills ${ids(j)[0]} - what it matches against · /cv - the CVs`);
     const did: string[] = [];
-    did.push(await collect(db, store, cfg.jobs));
+    did.push(await collect(db, store, cfg.jobs, env));
     did.push(await assess(env, store, tg, cfg.jobs));
     const regapped = await regap(env, store, tg, cfg.jobs);
     if (regapped) did.push(`${regapped} re-read in full`);
@@ -484,7 +566,7 @@ export async function jobsStep(env: JobsEnv, store: Store, tg: Telegram): Promis
   }
 }
 
-async function collect(db: D1Database, store: Store, j: Jobs): Promise<string> {
+async function collect(db: D1Database, store: Store, j: Jobs, env: Partial<JobsEnv> = {}): Promise<string> {
   const found: Found[] = [];
   const out: string[] = [];
   const active = await activePeople(store, j);
@@ -510,9 +592,63 @@ async function collect(db: D1Database, store: Store, j: Jobs): Promise<string> {
     try { const [q, f] = await fetchXing(store, j, active); found.push(...f); out.push(`XING ${q}`); await noteOk(store, "jobs_xing", f.length); }
     catch (e: any) { out.push(`XING: ${e?.message ?? e}`); await noteError(store, "jobs_xing", e); }
   }
+  // internships abroad from Adzuna: one search an hour, for whoever takes them
+  if (env.ADZUNA_APP_ID && env.ADZUNA_APP_KEY && abroadPeople(j, active).length
+      && now() - Number((await store.kvGet("jobs_adzuna_at")) ?? 0) >= ADZUNA_EVERY) {
+    try {
+      const [q, f] = await fetchAdzuna(store, j, env.ADZUNA_APP_ID, env.ADZUNA_APP_KEY);
+      found.push(...f); out.push(`Adzuna ${q}`);
+      await store.kvSet("jobs_adzuna_at", String(now())); await noteOk(store, "jobs_adzuna", f.length);
+    } catch (e: any) { out.push(`Adzuna: ${e?.message ?? e}`); await noteError(store, "jobs_adzuna", e); }
+  }
   if (!found.length) return out.join(" + ") + ": nothing";
   const { fresh, keep } = await saveFound(db, j, active, found);
   return `${out.join(" + ")}: ${found.length} found, ${fresh} new, ${keep} to match`;
+}
+
+// ---------------------------------------------------------------- Adzuna (internships abroad)
+// Adzuna's official job search API (a free app id and key), for internships
+// abroad: the Erasmus searches in the EU countries Adzuna covers, one search
+// an hour in turn, posted in the last 30 days. Its listings carry a salary
+// when the employer gave one, and a short description; the matcher reads them
+// with the abroad rules.
+const ADZUNA_EVERY = 3600;
+/** The EU countries Adzuna has, by the names the config uses. */
+export const ADZUNA_COUNTRIES: Record<string, string> = {
+  austria: "at", belgium: "be", spain: "es", france: "fr", italy: "it", netherlands: "nl", poland: "pl",
+};
+/** Each Erasmus search in each configured country Adzuna covers. */
+export const adzunaQueries = (j: Jobs) => j.erasmus.countries
+  .map((c) => [c, ADZUNA_COUNTRIES[c.toLowerCase()]] as const).filter(([, cc]) => cc)
+  .flatMap(([name, cc]) => j.erasmus.searches.map((what) => ({ what, cc, name })));
+const money = (n: number) => `€${Math.round(n).toLocaleString("en-US")}`;
+/** Adzuna's results as found jobs, abroad. */
+export function parseAdzuna(json: any, country: string): Found[] {
+  return (json?.results ?? []).filter((x: any) => x?.id && x?.title).map((x: any) => {
+    const lo = Number(x.salary_min) || 0, hi = Number(x.salary_max) || 0;
+    // an internship's salary is often a month's, or a year's; said as Adzuna gives it
+    const pay = lo || hi ? `Salary (Adzuna${x.salary_is_predicted === "1" ? ", estimated" : ""}): ${lo && hi && lo !== hi ? `${money(lo)}-${money(hi)}` : money(lo || hi)}` : "";
+    const place = [x.location?.display_name, country].filter(Boolean).join(", ").replace(new RegExp(`, ${country}, ${country}$`), `, ${country}`);
+    return {
+      id: `az:${x.id}`, source: "Adzuna", title: strip(String(x.title)).slice(0, 300), company: strip(String(x.company?.display_name ?? "?")).slice(0, 200),
+      place: place.slice(0, 200), url: String(x.redirect_url ?? ""), remote: false,
+      kind: [x.contract_type, x.contract_time].filter(Boolean).join(", ").replace(/_/g, "-"),
+      // the salary only when it's the employer's, not Adzuna's guess
+      text: [strip(String(x.description ?? "")), x.salary_is_predicted === "1" ? "" : pay].filter(Boolean).join("\n"), abroad: true,
+    };
+  });
+}
+async function fetchAdzuna(store: Store, j: Jobs, id: string, key: string): Promise<[string, Found[]]> {
+  const qs = adzunaQueries(j);
+  if (!qs.length) return ["(no country Adzuna covers)", []];
+  const i = Number((await store.kvGet("jobs_adzuna_q")) ?? 0) % qs.length;
+  await store.kvSet("jobs_adzuna_q", String((i + 1) % qs.length));
+  const q = qs[i];
+  const url = `https://api.adzuna.com/v1/api/jobs/${q.cc}/search/1?` + new URLSearchParams({
+    app_id: id, app_key: key, what: q.what, results_per_page: "50", max_days_old: "30", sort_by: "date", "content-type": "application/json" });
+  const r = await fetch(url, { headers: { Accept: "application/json" } });
+  if (!r.ok) throw new Error(`Adzuna ${r.status}: ${(await r.text()).slice(0, 120)}`);
+  return [`"${q.what}" ${q.name}`, parseAdzuna(await r.json(), q.name)];
 }
 
 // ---------------------------------------------------------------- XING
@@ -583,13 +719,13 @@ async function saveFound(db: D1Database, j: Jobs, active: string[], found: Found
     if (known.has(f.id) || known.has(dkey)) continue;
     known.add(f.id); known.add(dkey);
     fresh++;
-    const why = jobRejectReason(f.title, j, active, f.kind);
+    const why = f.abroad ? abroadRejectReason(f.title, f.place, j, active) : jobRejectReason(f.title, j, active, f.kind);
     if (!why) keep++;
     await db.prepare(
-      `INSERT OR IGNORE INTO jobs (id,dkey,source,title,company,place,url,remote,kind,text,status,why,first_seen,wide)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      `INSERT OR IGNORE INTO jobs (id,dkey,source,title,company,place,url,remote,kind,text,status,why,first_seen,wide,abroad)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .bind(f.id, dkey, f.source, f.title, f.company, f.place, f.url, f.remote ? 1 : 0, f.kind,
-            f.text ? f.text.slice(0, 6000) : null, why ? "skipped" : "new", why, now(), f.wide ? 1 : 0).run();
+            f.text ? f.text.slice(0, 6000) : null, why ? "skipped" : "new", why, now(), f.wide ? 1 : 0, f.abroad ? 1 : 0).run();
   }
   return { fresh, keep };
 }
@@ -637,6 +773,7 @@ export async function ingestJobs(db: D1Database, store: Store, body: any): Promi
     id: f.id, source: String(f.source ?? "outside").slice(0, 30), title: f.title.slice(0, 300), company: f.company.slice(0, 200),
     place: String(f.place ?? "").slice(0, 200), url: String(f.url ?? "").slice(0, 500), remote: !!f.remote,
     kind: String(f.kind ?? "").slice(0, 100), text: f.text ? String(f.text).slice(0, 6000) : undefined, wide: f.wide === true,
+    abroad: f.abroad === true,
   }));
   return { status: 200, json: await saveFound(db, cfg.jobs, await activePeople(store, cfg.jobs), found) };
 }
@@ -655,7 +792,7 @@ async function assess(env: JobsEnv, store: Store, tg: Telegram, j: Jobs): Promis
   for (const row of results) {
     try {
       const text = row.text ?? (row.id.startsWith("ba:") ? await detailsBA(row.id) : row.id.startsWith("xi:") ? (await adPage(row.url))?.text ?? "" : "");
-      const f = await match(env, j, p, row, text, active);
+      const f = row.abroad ? await matchAbroad(env, j, p, row, text, active) : await match(env, j, p, row, text, active);
       await aiWorked(store);
       if (f.for === "none") { none++; await setJob(db, row.id, { status: "skipped", why: `ai: ${f.reason || "not a fit"}`, text: text ? text.slice(0, 6000) : null }); continue; }
       // in a city too far away and not fully remote: left out (the matcher sometimes lets these through)
@@ -685,6 +822,8 @@ const KIND: Record<string, string> = {
   werkstudent: "🎓 Werkstudent", internship: "📝 Internship", thesis: "📚 Thesis",
   "part-time": "⏱ Part-time", "full-time": "💼 Full-time", junior: "💼 Junior", other: "💼 Job",
 };
+/** An internship abroad: the kind line on its card. */
+const ABROAD_KIND = "🇪🇺 Erasmus+ internship abroad";
 const STATUS: Record<string, string> = {
   posted: "", approved: "🔖 On the waiting list", applied: "⏳ Waiting for an answer", already: "⏳ Waiting for an answer",
   interview: "🗓 Interview set", rejected: "❌ Rejected", offer: "🎉 Offer received", declined: "🙅 Offer declined",
@@ -722,12 +861,17 @@ export function card(row: JobRow, j: Jobs): string {
   const when = row.replied_at ?? row.applied_at ?? row.approved_at;
   // one section per thing, a blank line between: what and where, who it's
   // for, why, the requirements (one per line), the gaps, the link, the status
+  const abroad = !!row.abroad;
   const sections = [
     [`💼 <b>${esc(row.title)}</b>`, `🏢 ${esc(row.company)}`, `📍 ${[row.place ? esc(row.place) : "", `via ${esc(row.source)}`].filter(Boolean).join(" · ")}`].join("\n"),
-    [forWhom(j, row.person), KIND[f.kind ?? "other"] ?? KIND.other].filter(Boolean).join(" · "),
+    [forWhom(j, row.person), abroad ? ABROAD_KIND : KIND[f.kind ?? "other"] ?? KIND.other].filter(Boolean).join(" · "),
     f.why ? `<i>${esc(f.why)}</i>` : "",
-    [`🏠 Where: ${esc(whereOf(row, f))}`, `🗣 German: ${germanLabel(germanRank(f.german, row.text ?? ""))}`, f.hours ? `⏱ Hours: ${esc(f.hours)}` : "",
-      f.start ? `📅 Start: ${esc(f.start)}` : "", f.deadline ? `⏳ Apply by: ${esc(f.deadline)}` : ""].filter(Boolean).join("\n"),
+    (abroad
+      ? [`🌍 Country: ${esc(f.country || row.place || "not stated")}${f.onsite ? ` · ${esc(f.onsite)}` : ""}`, `💶 Pay: ${esc(f.pay || "not stated")}`,
+         f.duration ? `🗓 Duration: ${esc(f.duration)}` : "", `🗣 German: ${germanLabel(germanRank(f.german, row.text ?? ""))}`,
+         f.start ? `📅 Start: ${esc(f.start)}` : "", f.deadline ? `⏳ Apply by: ${esc(f.deadline)}` : ""]
+      : [`🏠 Where: ${esc(whereOf(row, f))}`, `🗣 German: ${germanLabel(germanRank(f.german, row.text ?? ""))}`, f.hours ? `⏱ Hours: ${esc(f.hours)}` : "",
+      f.start ? `📅 Start: ${esc(f.start)}` : "", f.deadline ? `⏳ Apply by: ${esc(f.deadline)}` : ""]).filter(Boolean).join("\n"),
     f.gaps?.length ? `⚠️ <b>Gaps</b>\n${f.gaps.map((g) => `• ${esc(g)}`).join("\n")}` : "",
     `🔗 <a href="${esc(row.url)}">Open the job</a>`,
     st ? `<b>${st}${by}${when ? ` · ${day(when)}` : ""}</b>` : "",
@@ -1489,6 +1633,11 @@ async function cvButton(env: JobsEnv, store: Store, tg: Telegram, cfg: Config, r
   await tg.sendFile(file, pdf, "application/pdf", { ...where, caption: caption.slice(0, 1024), parse_mode: "HTML", ...(s.msg ? { reply_to_message_id: s.msg } : {}) });
 }
 
+// an internship abroad: full-time, on-site there, as an Erasmus+ traineeship from their university (not Werkstudent hours)
+const abroadAvailability = (university: string): string =>
+  "available full-time and on-site for the internship's whole duration (from the start date the ad gives, else from a date that suits them), " +
+  `as an Erasmus+ traineeship through their university${university ? `, ${university},` : ""} which supports interns abroad with a monthly grant. Say that once, briefly. ` +
+  "Don't mention Werkstudent hours or a 20-hour limit";
 const FULL_TIME_AVAILABILITY = "available immediately and long-term, full-time (say exactly that, e.g. \"ab sofort und langfristig in Vollzeit\"). " +
   "This is a full-time application: never mention studies, a master's, a degree in progress, being a student or student working hours anywhere in the letter";
 
@@ -1504,7 +1653,8 @@ async function letterButton(env: JobsEnv, store: Store, tg: Telegram, cfg: Confi
   // a full-time job: the letter offers full-time work for the long run, and isn't a student's letter -
   // no studies, no degree in progress, no student hours (the degree is on the CV, at the bottom)
   // and what they want every full-time letter to say (their full_time_note), once, near the end
-  const p = row.facts && JSON.parse(row.facts).kind === "full-time"
+  const p = row.abroad ? { ...pl, availability: abroadAvailability(j.erasmus.university) }
+    : row.facts && JSON.parse(row.facts).kind === "full-time"
     ? { ...pl, availability: FULL_TIME_AVAILABILITY + (pl.full_time_note ? `. Also say this once, in the letter's language, in the last paragraph: ${pl.full_time_note}` : "") }
     : pl;
   const key = `letter:${row.id}:${w}`;

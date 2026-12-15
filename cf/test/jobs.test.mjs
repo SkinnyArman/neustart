@@ -62,6 +62,7 @@ globalThis.fetch = async (url, init = {}) => {
     net.ba++;
     return Response.json({ ergebnisliste: BA_RESULTS, maxErgebnisse: BA_RESULTS.length });
   }
+  if (url.includes("api.adzuna.com")) { net.adzuna = (net.adzuna ?? []).concat(url); return Response.json(net.adzunaJson ?? { results: [] }); }
   if (url.includes("arbeitnow.com")) { net.an++; return Response.json({ data: ARBEITNOW }); }
   if (url.includes("api.openai.com")) {
     const body = JSON.parse(init.body);
@@ -91,6 +92,16 @@ globalThis.fetch = async (url, init = {}) => {
       const en = /in English/.test(todo);
       return Response.json({ choices: [{ message: { content: JSON.stringify({ ...LETTER, lang: en ? "en" : "de", salutation: en ? "Dear Hiring Team," : LETTER.salutation,
         closing: en ? "Kind regards" : LETTER.closing, body: `${LETTER.body}\n\n(${todo.slice(0, 40)})` }) } }] });
+    }
+    // an internship abroad (Erasmus+): net.abroad is what the "AI" says, by title
+    if (/You match internship ads from across Europe/.test(body.messages[0].content)) {
+      const t = /Title: (.*)/.exec(user)[1];
+      net.abroadCalls = (net.abroadCalls ?? []).concat({ title: t, sys: body.messages[0].content, user });
+      const v = /Madrid/.test(t) ? { for: "arman", why: "React", pay: "unpaid (expenses only)", country: "Spain" }
+        : /Marketing/.test(t) ? { for: "none", reason: "marketing, not software" }
+        : { for: "arman", why: "React Native work fits their frontend stack", gaps: [], german: "not needed", start: "February 2027", deadline: "",
+            onsite: "on-site in Amsterdam", lang: "en", skills: ["React", "TypeScript"], country: "Netherlands", pay: "€1,500/month", duration: "6 months" };
+      return Response.json({ choices: [{ message: { content: JSON.stringify(v) } }] });
     }
     const title = /Title: (.*)/.exec(user)[1];
     // a full-time job: the "AI" says both, the code keeps it for whoever takes full-time jobs
@@ -1600,6 +1611,142 @@ console.log("\n21. XING: a search a tick, the description from the job's page");
     assert.ok(asked.includes("https://www.xing.com/jobs/berlin-werkstudent-data-222222222"));
     assert.match(r.text, /Dashboards mit SQL und Python/);
   });
+}
+
+console.log("\n20. internships abroad (Erasmus+)");
+{
+  const ER = { ...CONFIG, jobs: { ...CONFIG.jobs, erasmus: { university: "BTU Cottbus-Senftenberg" },
+    people: CONFIG.jobs.people.map((p) => p.id === "arman" ? { ...p, erasmus: "software or data internships" } : p) } };
+  const jer = normalize(ER).jobs;
+  await ok("rules: only for someone with erasmus set, never in Germany, not senior", () => {
+    assert.equal(J.abroadRejectReason("Software Engineering Intern", "Amsterdam, North Holland, Netherlands", jer, ["diba", "arman"]), null);
+    assert.equal(J.abroadRejectReason("Software Engineering Intern", "Amsterdam, Netherlands", JOBS, ["diba", "arman"]), "nobody searching takes internships abroad");
+    assert.equal(J.abroadRejectReason("Software Engineering Intern", "Amsterdam, Netherlands", jer, ["diba"]), "nobody searching takes internships abroad");
+    assert.equal(J.abroadRejectReason("Data Intern", "Munich, Bavaria, Germany", jer, ["arman"]), "in Germany (Erasmus+ is abroad)");
+    assert.equal(J.abroadRejectReason("Senior Software Engineer", "Dublin, Ireland", jer, ["arman"]), "senior or lead role");
+    // full-time is the point abroad: not a reason
+    assert.equal(J.abroadRejectReason("Full-time Software Intern", "Dublin, Ireland", jer, ["arman"]), null);
+  });
+  await ok("config: erasmus true or a sentence; the countries default to every programme country but Germany", () => {
+    const c = normalize({ ...CONFIG, jobs: { ...CONFIG.jobs, people: CONFIG.jobs.people.map((p) => ({ ...p, erasmus: p.id === "diba" ? true : undefined })) } }).jobs;
+    assert.equal(c.people.find((p) => p.id === "diba").erasmus, "paid internships in their field");
+    assert.equal(c.people.find((p) => p.id === "arman").erasmus, "");
+    assert.equal(c.erasmus.countries.length, 32);
+    assert.ok(!c.erasmus.countries.includes("Germany"));
+    assert.ok(c.erasmus.countries.includes("Netherlands") && c.erasmus.countries.includes("Türkiye") && c.erasmus.countries.includes("Norway"));
+    assert.deepEqual(normalize({ ...CONFIG, jobs: { ...CONFIG.jobs, erasmus: { countries: ["Spain"] } } }).jobs.erasmus.countries, ["Spain"]);
+    assert.equal(c.erasmus.university, "", "no university unless the config names one");
+  });
+  await ok("the prompt: Erasmus+ rules - paid, 2 months at least, on-site abroad, only the people who want it", () => {
+    const pr = J.abroadPrompt(jer, ["diba", "arman"]);
+    assert.match(pr, /ARMAN wants: software or data internships\n/, "their own words only, not what they want in Germany");
+    const dflt = normalize({ ...CONFIG, jobs: { ...CONFIG.jobs, people: CONFIG.jobs.people.map((p) => p.id === "arman" ? { ...p, erasmus: true } : p) } }).jobs;
+    assert.match(J.abroadPrompt(dflt, ["arman"]), /ARMAN wants: paid internships in their field\. Their field: /);
+    assert.ok(!/DIBA wants/.test(pr), "Diba doesn't take internships abroad");
+    assert.match(pr, /unpaid/); assert.match(pr, /shorter than 2 months/); assert.match(pr, /fully remote/); assert.match(pr, /in Germany/);
+    assert.match(pr, /"for": "arman"\|"none"/);
+    assert.match(pr, /at a German university \(BTU Cottbus-Senftenberg\) who/, "the configured university");
+    assert.match(J.abroadPrompt(dflt, ["arman"]), /at a German university who/, "none configured: no name");
+  });
+
+  const [DBe, ste, E0] = await fresh(ER);
+  const Ee = { ...E0, INGEST_SECRET: "er" };
+  const hand = (body) => worker.fetch(new Request("https://w/ingest/jobs", { method: "POST",
+    headers: { "X-Ingest-Secret": "er", "Content-Type": "application/json" }, body: JSON.stringify(body) }), Ee);
+  const abroad = (id, title, place, text = "React, TypeScript. 6 months, €1,500 a month. " + "You build the customer app with our frontend team in Amsterdam, write tests and ship features every week. ".repeat(8)) =>
+    ({ id: "li:" + id, source: "LinkedIn", title, company: "Co " + id, place, url: `https://www.linkedin.com/jobs/view/${id}`, remote: false, kind: "Internship", text, abroad: true });
+  const added = await (await hand({ op: "add", jobs: [abroad("801", "Frontend Engineering Intern", "Amsterdam, North Holland, Netherlands"),
+    abroad("802", "Software Intern", "Berlin, Berlin, Germany"), abroad("803", "Software Intern Madrid", "Madrid, Spain"),
+    abroad("804", "Marketing Intern", "Lisbon, Portugal"), abroad("805", "Unpaid Software Intern", "Rome, Italy")] })).json();
+  await ok("handed in from the Mac: the one in Germany, and one unpaid by its title, stay out at once", () => {
+    assert.deepEqual(added, { fresh: 5, keep: 3 });
+    assert.equal(row(DBe, "li:805").why, "apprenticeship, freelance or unpaid");
+    assert.equal(row(DBe, "li:801").abroad, 1);
+    assert.equal(row(DBe, "li:802").why, "in Germany (Erasmus+ is abroad)");
+  });
+  net.tg = [];
+  for (let i = 0; i < 4; i++) await J.jobsStep(Ee, ste, tg);
+  await ok("matched by its own rules: unpaid and unrelated ones are left out", () => {
+    assert.ok(net.abroadCalls.some((c) => c.title === "Frontend Engineering Intern"));
+    assert.ok(!net.calls.includes("Frontend Engineering Intern"), "not the German matcher");
+    assert.equal(row(DBe, "li:803").status, "skipped"); assert.equal(row(DBe, "li:803").why, "ai: unpaid", "the AI read it in the ad");
+    assert.equal(row(DBe, "li:804").status, "skipped");
+  });
+  const c = sent().find((x) => /Frontend Engineering Intern/.test(x.body.text ?? ""));
+  await ok("the card: Erasmus+ internship abroad, the country, the pay, how long", () => {
+    assert.ok(c);
+    assert.match(c.body.text, /For Arman · 🇪🇺 Erasmus\+ internship abroad/);
+    assert.match(c.body.text, /🌍 Country: Netherlands · on-site in Amsterdam\n💶 Pay: €1,500\/month\n🗓 Duration: 6 months\n🗣 German: not required\n📅 Start: February 2027/);
+    assert.ok(!/🏠 Where/.test(c.body.text));
+    assert.equal(row(DBe, "li:801").status, "posted");
+  });
+  await ok("…and stays up: a place abroad is never 'too far', its German rule still applies", async () => {
+    for (let i = 0; i < 2; i++) await J.jobsStep(Ee, ste, tg);
+    assert.equal(row(DBe, "li:801").status, "posted");
+  });
+  await ok("✍️ its cover letter: full-time on-site for the whole internship, as an Erasmus+ traineeship - no Werkstudent hours", async () => {
+    net.tg = []; net.letters = [];
+    await worker.fetch(new Request("https://w/", { method: "POST",
+      headers: { "X-Telegram-Bot-Api-Secret-Token": "s", "Content-Type": "application/json" },
+      body: JSON.stringify({ callback_query: { id: "q", data: "jb:letter:arman:li:801", from: { id: 555 }, message: { chat: { id: -100 }, message_id: 7 } } }) }), Ee);
+    const l = net.letters.at(-1);
+    assert.ok(l, "a letter was asked for");
+    assert.match(l.sys, /Erasmus\+ traineeship through their university, BTU Cottbus-Senftenberg/);
+    assert.match(l.sys, /full-time and on-site/);
+  });
+}
+
+console.log("\n21. internships abroad from Adzuna (on the server)");
+{
+  const ER = { ...CONFIG, jobs: { ...CONFIG.jobs, erasmus: { countries: ["Netherlands", "Ireland", "Spain"] },
+    people: CONFIG.jobs.people.map((p) => p.id === "arman" ? { ...p, erasmus: "software or data internships" } : p) } };
+  const jer = normalize(ER).jobs;
+  const AZ = { results: [
+    { id: "4411", title: "Frontend Intern (React)", company: { display_name: "Tulip BV" }, location: { display_name: "Amsterdam, Noord-Holland" },
+      redirect_url: "https://www.adzuna.nl/details/4411", description: "Join our <b>frontend</b> team for 6 months. React, TypeScript.", contract_time: "full_time",
+      salary_min: 1400, salary_max: 1600, salary_is_predicted: "0" },
+    { id: "4412", title: "Data Intern", company: { display_name: "Guess Co" }, location: { display_name: "Utrecht" },
+      redirect_url: "https://www.adzuna.nl/details/4412", description: "SQL and Python.", salary_min: 30000, salary_max: 30000, salary_is_predicted: "1" },
+  ] };
+  await ok("the searches: each Erasmus search in each configured country Adzuna covers (Ireland isn't one)", () => {
+    assert.deepEqual(J.adzunaQueries(jer).map((q) => `${q.what}@${q.cc}`), ["data intern@nl", "software intern@nl", "data intern@es", "software intern@es"]);
+  });
+  await ok("its results: abroad, with the employer's salary in the text, never Adzuna's guess", () => {
+    const f = J.parseAdzuna(AZ, "Netherlands");
+    assert.equal(f[0].id, "az:4411"); assert.equal(f[0].source, "Adzuna"); assert.ok(f[0].abroad);
+    assert.equal(f[0].place, "Amsterdam, Noord-Holland, Netherlands");
+    assert.equal(f[0].kind, "full-time");
+    assert.match(f[0].text, /Join our frontend team for 6 months\. React, TypeScript\.\nSalary \(Adzuna\): €1,400-€1,600/);
+    assert.ok(!/Salary/.test(f[1].text), "an estimate isn't the employer's pay");
+  });
+  const [DBz, stz, E0] = await fresh(ER);
+  await ok("without a key: Adzuna isn't asked", async () => {
+    net.adzuna = [];
+    await J.jobsStep(E0, stz, tg);
+    assert.equal(net.adzuna.length, 0);
+  });
+  const Ez = { ...E0, ADZUNA_APP_ID: "id1", ADZUNA_APP_KEY: "key1" };
+  net.adzunaJson = AZ; net.adzuna = []; net.tg = [];
+  for (let i = 0; i < 4; i++) await J.jobsStep(Ez, stz, tg);
+  await ok("with a key: one search an hour, internships of the last 30 days", () => {
+    assert.equal(net.adzuna.length, 1);
+    const u = new URL(net.adzuna[0]);
+    assert.equal(u.pathname, "/v1/api/jobs/nl/search/1");
+    assert.equal(u.searchParams.get("what"), "data intern"); assert.equal(u.searchParams.get("max_days_old"), "30");
+    assert.equal(u.searchParams.get("app_id"), "id1");
+  });
+  await ok("…matched by the abroad rules and posted as an Erasmus+ internship", () => {
+    assert.equal(row(DBz, "az:4411").abroad, 1);
+    const c = sent().find((x) => /Frontend Intern \(React\)/.test(x.body.text ?? ""));
+    assert.ok(c); assert.match(c.body.text, /🇪🇺 Erasmus\+ internship abroad/); assert.match(c.body.text, /via Adzuna/);
+  });
+  await ok("nobody takes internships abroad: Adzuna isn't asked", async () => {
+    const [D2, s2, E2] = await fresh();
+    net.adzuna = [];
+    await J.jobsStep({ ...E2, ADZUNA_APP_ID: "id1", ADZUNA_APP_KEY: "key1" }, s2, tg);
+    assert.equal(net.adzuna.length, 0);
+  });
+  net.adzunaJson = null;
 }
 
 console.log(`\nall ${pass} jobs checks passed`);

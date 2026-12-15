@@ -13,10 +13,23 @@
 // up to 30 minutes for it). If
 // LinkedIn says no (429, 999, a login wall), the run stops at once.
 //
+// npm run erasmus - internships abroad instead, for an Erasmus+ traineeship:
+// LinkedIn's internship filter, country by country (every Erasmus+ programme
+// country but Germany, in turn across runs; its own place in ~/.neustart),
+// for whoever has `erasmus:` set. The bot matches them with its own rules
+// (paid, at least 2 months, on-site abroad) and posts them as
+// "Erasmus+ internship abroad", with the country, the pay and how long.
+//
 // neustart.yaml, optional:
 //   jobs:
 //     linkedin:
 //       searches: ["Werkstudent Data", "Data Analyst"]   # default: the people's own searches
+//     erasmus:
+//       countries: [Netherlands, Spain]   # default: all Erasmus+ programme countries but Germany
+//       searches: ["data intern", "machine learning intern"]   # default: data intern, software intern
+//   people:
+//     - name: …
+//       erasmus: "data science, data engineering or software internships"   # or true
 // .env: NEUSTART_URL (the Worker's address) and INGEST_SECRET (also a Worker secret).
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -32,6 +45,7 @@ const GAP_MS = [60_000, 90_000];
 const TERMS_PER_QUERY = 4;
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36";
 const STATE = join(homedir(), ".neustart", "linkedin.json");
+const ERASMUS_STATE = join(homedir(), ".neustart", "linkedin-erasmus.json");
 const LOG = join(homedir(), "Library", "Logs", "neustart-linkedin.log");
 
 // ---------------------------------------------------------------- LinkedIn's pages
@@ -82,6 +96,18 @@ export function queriesFor(cfg, active, opts = {}) {
   return out;
 }
 
+/**
+ * Internships abroad: each Erasmus search as typed ("data intern" - LinkedIn
+ * matches the words loosely, so it finds "Data Analytics Intern" too; its
+ * internship filter alone lets regular jobs through) in each country, one
+ * country after the other - only when someone searching has erasmus set.
+ */
+export function erasmusQueries(cfg, active) {
+  if (!cfg.jobs.people.some((p) => active.includes(p.id) && p.erasmus)) return [];
+  return cfg.jobs.erasmus.countries.filter((c) => !/^(germany|deutschland)$/i.test(c))
+    .flatMap((location) => cfg.jobs.erasmus.searches.map((keywords) => ({ keywords, location, abroad: true })));
+}
+
 /** The queries from where the last run stopped, so a run cut short doesn't start over from the same ones. */
 export const fromNext = (queries, next = 0) => {
   const k = queries.length ? ((next % queries.length) + queries.length) % queries.length : 0;
@@ -89,8 +115,10 @@ export const fromNext = (queries, next = 0) => {
 };
 
 // posted since: the seconds back to the last run, at least a day, at most a week
-const searchUrl = (q, since = 86400) => "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?" +
-  new URLSearchParams({ keywords: q.keywords, location: q.location, f_TPR: `r${since}`, ...(q.remote ? { f_WT: "2,3" } : {}) });   // 2 remote, 3 hybrid
+// abroad: internships only (f_JT=I), posted in the last 30 days - a country comes round again only every few runs
+export const searchUrl = (q, since = 86400) => "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?" +
+  new URLSearchParams({ keywords: q.keywords, location: q.location, f_TPR: `r${q.abroad ? 30 * 86400 : since}`,
+    ...(q.remote ? { f_WT: "2,3" } : {}), ...(q.abroad ? { f_JT: "I" } : {}) });   // f_WT 2 remote, 3 hybrid
 export const lookBack = (lastRun, t) => Math.min(7 * 86400, Math.max(86400, Math.ceil((t - (lastRun ?? 0)) / 1000) + 3600));
 const jobUrl = (id) => `https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/${id}`;
 
@@ -115,7 +143,8 @@ export async function run(cfg, { fetch, sleep, now, state = STATE, env, log = ()
     return r.json();
   };
 
-  const all = queriesFor(cfg, active, opts);
+  const all = opts.erasmus ? erasmusQueries(cfg, active) : queriesFor(cfg, active, opts);
+  if (!all.length) return done(opts.erasmus ? "nobody has erasmus set" : "no searches");
   const queries = fromNext(all, next).slice(0, MAX_REQUESTS);
   const start = next;
   let asked = 0;
@@ -134,7 +163,7 @@ export async function run(cfg, { fetch, sleep, now, state = STATE, env, log = ()
   try {
     for (const q of queries) {
       await wait(p);
-      log(`search ${p.done + 1}/${p.total}: ${q.keywords.slice(0, 70)} in ${q.location}${q.remote ? " (remote/hybrid)" : ""}`);
+      log(`search ${p.done + 1}/${p.total}: ${q.keywords.slice(0, 70)} in ${q.location}${q.remote ? " (remote/hybrid)" : q.abroad ? " (internships)" : ""}`);
       const html = await linkedin(searchUrl(q, since));
       p.done++;
       next = (start + p.done) % all.length;
@@ -142,7 +171,8 @@ export async function run(cfg, { fetch, sleep, now, state = STATE, env, log = ()
       const jobs = parseSearch(html).filter((c) => !seen.has(c.id)).map((c) => {
         seen.add(c.id);
         return { id: `li:${c.id}`, source: "LinkedIn", title: c.title, company: c.company, place: c.place,
-          url: `https://www.linkedin.com/jobs/view/${c.id}`, remote: /remote/i.test(c.place), kind: "", wide: !!(q.remote || q.anywhere) };
+          url: `https://www.linkedin.com/jobs/view/${c.id}`, remote: /remote/i.test(c.place), kind: q.abroad ? "Internship" : "",
+          wide: !!(q.remote || q.anywhere), ...(q.abroad ? { abroad: true } : {}) };
       });
       p.found += jobs.length;
       if (jobs.length) {
@@ -185,14 +215,20 @@ async function main() {
   // keep the log small: its last 300 lines
   if (existsSync(LOG)) { const l = readFileSync(LOG, "utf8").split("\n"); if (l.length > 400) writeFileSync(LOG, l.slice(-300).join("\n")); }
   const log = (m) => { const line = `${new Date().toISOString()} ${m}`; console.log(line); appendFileSync(LOG, line + "\n"); };
-  console.log("Searching LinkedIn once: the searches, then job pages for their German - up to 14 requests, 60-90 s apart (about 15-20 minutes).");
+  const erasmus = process.argv.includes("--erasmus");
+  console.log(erasmus
+    ? "Searching LinkedIn once for internships abroad (Erasmus+): country by country, then job pages for the pay and the details - up to 14 requests, 60-90 s apart (about 15-20 minutes)."
+    : "Searching LinkedIn once: the searches, then job pages for their German - up to 14 requests, 60-90 s apart (about 15-20 minutes).");
   // the progress bar, on its own line, redrawn in place (only in a terminal)
   const tty = process.stdout.isTTY;
   let last = { done: 0, total: 0, found: 0, handed: 0, pages: 0 }, wait = "";
   const bar = () => {
     if (!tty || !last.total) return;
     const w = 20, f = Math.round((last.done / last.total) * w);
-    process.stdout.write(`\r\x1b[2K[${"█".repeat(f)}${"░".repeat(w - f)}] ${last.done}/${last.total} requests · ${last.found} found · ${last.handed} to the bot · ${last.pages ?? 0} pages read${wait}`);
+    const line = `[${"█".repeat(f)}${"░".repeat(w - f)}] ${last.done}/${last.total} requests · ${last.found} found · ${last.handed} to the bot · ${last.pages ?? 0} pages read${wait}`;
+    // cut to the terminal's width: a line that wraps can't be redrawn in place (\r only goes back to its last row)
+    const cols = (process.stdout.columns || 80) - 1;
+    process.stdout.write(`\r\x1b[2K${line.length > cols ? line.slice(0, cols - 1) + "…" : line}`);
   };
   const say = (m) => { if (tty) process.stdout.write("\r\x1b[2K"); log(m); bar(); };
   const sleep = async (ms) => {
@@ -202,7 +238,8 @@ async function main() {
   let r;
   try {
     r = await run(await check(raw), {
-      fetch, sleep, now: Date.now, env: readEnv(), log: say, progress: (p) => { last = { ...p }; bar(); }, opts: raw.jobs?.linkedin ?? {},
+      fetch, sleep, now: Date.now, env: readEnv(), log: say, progress: (p) => { last = { ...p }; bar(); },
+      ...(erasmus ? { state: ERASMUS_STATE, opts: { erasmus: true } } : { opts: raw.jobs?.linkedin ?? {} }),
     });
     if (tty) process.stdout.write("\n");
   } catch (e) {

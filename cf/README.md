@@ -338,6 +338,54 @@ Needs `NEUSTART_URL` (the Worker's address) and `INGEST_SECRET` in `../.env`,
 and the same `INGEST_SECRET` as a Worker secret. Optional in the config:
 `jobs.linkedin.searches` (default: the people's own searches).
 
+### Internships abroad (Erasmus+), from your own computer
+
+    npm run erasmus              # one run, now (about 15-20 minutes)
+
+For an Erasmus+ traineeship: a paid internship of 2-12 months, full-time and
+on-site in another Erasmus+ programme country (never Germany). Whoever has
+`erasmus:` set in their jobs entry gets them - `true`, or a sentence saying
+which internships ("data or software internships").
+
+The same script as `npm run linkedin`, with `--erasmus`: LinkedIn's
+internship filter (`f_JT=I`, posted in the last 30 days) and each search as
+typed, one per query (`jobs.erasmus.searches`, default "data intern" and
+"software intern" - the filter alone lets regular jobs through, so the word
+intern is in the search), one country after the other
+(`jobs.erasmus.countries`, default every programme country but Germany, the
+likeliest for English-speaking tech internships first). It keeps its own
+place (`~/.neustart/linkedin-erasmus.json`), so each run carries on with the
+next countries; at most 14 requests a run, so all of Europe takes about five
+runs.
+
+The jobs come in marked `abroad` and are matched with their own prompt, not
+the German one: full-time is fine (a traineeship is full-time); left out are
+regular jobs, unpaid or expenses-only ones, anything under 2 months, fully
+remote ones, ones in Germany, ones only for a country's own students or EU
+citizens, and ones needing a language the person doesn't speak. Pay not
+stated is kept, and the card says so. The card says "🇪🇺 Erasmus+ internship
+abroad" with the country, the pay and the duration; its cover letter offers
+full-time on-site work as an Erasmus+ traineeship through the university
+(`jobs.erasmus.university` names it, in the letter and to the matcher),
+not Werkstudent hours. A job matched on its title alone and later found
+unpaid in the full ad is taken down again.
+
+**On the server too: Adzuna.** With a free key from Adzuna's official API
+(developer.adzuna.com: register, create an app, copy the app id and key),
+the Worker searches internships abroad itself, no computer needed: one
+search an hour, each Erasmus search in turn in each configured country
+Adzuna covers (in the EU: Austria, Belgium, Spain, France, Italy,
+Netherlands, Poland), posted in the last 30 days. The employer's salary goes
+on to the matcher (Adzuna's own estimates don't). Off without the key, and
+when nobody has `erasmus:` set.
+
+    npx wrangler secret put ADZUNA_APP_ID
+    npx wrangler secret put ADZUNA_APP_KEY
+
+Not used, and why: Erasmus Intern (erasmusintern.org) answers programs with
+a bot check; EURES has no official public API (only its website's own
+search, which third-party scrapers copy).
+
 ### Casual jobs
 
 `src/casual.ts` posts casual jobs within `casual_jobs.radius_km` of the city

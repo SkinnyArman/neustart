@@ -49,6 +49,8 @@ export interface Person {
   full_time_note: string;
   /** Which full-time jobs they take, if not all they want (e.g. "frontend / mobile only, no data roles"). */
   full_time_wants: string;
+  /** Internships abroad (an Erasmus+ traineeship): which ones they want; "" = none. */
+  erasmus: string;
 }
 
 export interface City { name: string; radius_km: number }
@@ -82,6 +84,8 @@ export interface Config {
     arbeitnow: boolean;
     workingstudentjobs: boolean;   // workingstudentjobs.de: Werkstudent jobs and internships, with the German the employer asks for
     xing: boolean;                 // XING's job search: each person's searches, one a tick (traditional German employers post there)
+    /** Internships abroad (Erasmus+): where and what to search, for whoever has erasmus set. */
+    erasmus: { countries: string[]; searches: string[]; university: string };
     people: Person[];
     // daily nudges to apply to one career-centered job (nudge.ts), one per person who has one; /nudge changes them
     nudges: { person: string; mention: string; at: string }[];
@@ -104,6 +108,25 @@ const ITEM_DEFAULTS: Record<ItemKey, { max_price: number; min_rating: number; on
   carpet: { max_price: 30, min_rating: 0, on: true }, washer: { max_price: 50, min_rating: 0, on: false },
   chair: { max_price: 30, min_rating: 0, on: false }, free: { max_price: 0, min_rating: 6, on: true },
 };
+/**
+ * Where an Erasmus+ traineeship from a German university can be: the
+ * programme countries other than Germany (EU, Iceland, Liechtenstein,
+ * Norway, North Macedonia, Serbia, Türkiye), the likeliest for English-
+ * speaking data and software internships first. Named as LinkedIn names them.
+ */
+export const ERASMUS_COUNTRIES = ["Netherlands", "Ireland", "Spain", "Portugal", "Poland", "Austria", "Sweden", "Denmark",
+  "Finland", "Belgium", "France", "Italy", "Czechia", "Estonia", "Lithuania", "Latvia", "Luxembourg", "Norway", "Greece",
+  "Hungary", "Romania", "Bulgaria", "Croatia", "Slovenia", "Slovakia", "Malta", "Cyprus", "Iceland", "Liechtenstein",
+  "Serbia", "North Macedonia", "Türkiye"];
+/**
+ * LinkedIn searches for internships abroad, one per query, as typed (no quotes):
+ * LinkedIn's internship filter alone lets regular jobs through, so the word
+ * "intern" is in each.
+ */
+/** erasmus: true - the matcher then also reads what they want in general, for their field. */
+export const ERASMUS_DEFAULT = "paid internships in their field";
+export const ERASMUS_SEARCHES = ["data intern", "software intern"];
+
 const ICONS = ["🧑‍💻", "👩‍💻", "👨‍💻", "🧑‍🔬", "🧑‍🎓"];
 // words in a search that say nothing about the work itself
 const GENERIC = new Set(["werkstudent", "werkstudentin", "working", "student", "junior", "praktikum", "praktikant",
@@ -223,6 +246,8 @@ export function normalize(raw: unknown): Config {
       anywhere: bool(p.anywhere, false),
       full_time_note: str(p.full_time_note).trim(),
       full_time_wants: str(p.full_time_wants).trim(),
+      // erasmus: true, or which internships abroad (a sentence for the matcher)
+      erasmus: p.erasmus === true ? ERASMUS_DEFAULT : typeof p.erasmus === "string" ? p.erasmus.trim() : "",
       languages: [...new Set(["german", "english", ...list(p.languages).map((l) => l.toLowerCase())])],
     });
   });
@@ -242,6 +267,13 @@ export function normalize(raw: unknown): Config {
     arbeitnow: bool(j.arbeitnow, true),
     workingstudentjobs: bool(j.workingstudentjobs, true),
       xing: bool(j.xing, false),
+    // internships abroad, for whoever has erasmus: on (searched by scripts/linkedin.mjs --erasmus)
+    erasmus: {
+      countries: list(j.erasmus?.countries).length ? list(j.erasmus.countries) : ERASMUS_COUNTRIES,
+      searches: list(j.erasmus?.searches).length ? list(j.erasmus.searches) : ERASMUS_SEARCHES,
+      // the university the traineeship goes through, named in letters ("" = just "their university")
+      university: typeof j.erasmus?.university === "string" ? j.erasmus.university.trim() : "",
+    },
     people,
     // jobs.nudge: {person, mention, at} (or a list of them), or nudge: {mention, at} on a person
     nudges: [...(Array.isArray(j.nudge) ? j.nudge : j.nudge ? [j.nudge] : []),

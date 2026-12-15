@@ -48,6 +48,22 @@ await ok("a job page: the description as text, and the employment type", () => {
   assert.match(j.text, /Deine Aufgaben\n• SQL & Python\n• Dashboards\n20 Stunden\/Woche/);
   assert.equal(j.kind, "Teilzeit");
 });
+await ok("--erasmus: internships abroad, country by country, only when someone has erasmus set", () => {
+  const plain = normalize(CONFIG);
+  assert.deepEqual(L.erasmusQueries(plain, ["diba", "arman"]), [], "nobody has erasmus");
+  const cfg = normalize({ ...CONFIG, jobs: { ...CONFIG.jobs, erasmus: { countries: ["Netherlands", "Germany", "Spain"] },
+    people: CONFIG.jobs.people.map((p) => p.id === "arman" ? { ...p, erasmus: true } : p) } });
+  const q = L.erasmusQueries(cfg, ["diba", "arman"]);
+  assert.deepEqual(q.map((x) => x.location), ["Netherlands", "Netherlands", "Spain", "Spain"], "never Germany");
+  assert.deepEqual(q.slice(0, 2).map((x) => x.keywords), ["data intern", "software intern"], "as typed, one a query");
+  assert.ok(q.every((x) => x.abroad));
+  assert.deepEqual(L.erasmusQueries(cfg, ["diba"]), [], "Arman isn't searching");
+  const u = new URL(L.searchUrl(q[0], 86400));
+  assert.equal(u.searchParams.get("f_JT"), "I");
+  assert.equal(u.searchParams.get("f_TPR"), "r2592000");
+  assert.equal(u.searchParams.get("location"), "Netherlands");
+  assert.equal(new URL(L.searchUrl({ keywords: "x", location: "Berlin" }, 86400)).searchParams.get("f_JT"), null, "the usual searches: unchanged");
+});
 await ok("searches: each active person's, a few terms per query, in each city", () => {
   const cfg = normalize(CONFIG);
   const q = L.queriesFor(cfg, ["diba"]);
