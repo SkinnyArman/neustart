@@ -9,15 +9,29 @@
 import type { Profile } from "./settings.ts";
 import type { Store } from "./store.ts";
 
-export type ModuleKey = "rooms" | "finds" | "jobs" | "casual_jobs" | "events";
-export const MODULES: ModuleKey[] = ["rooms", "finds", "jobs", "casual_jobs", "events"];
-// off unless the config asks for them
-const OPTIONAL_MODULES: ModuleKey[] = ["events"];
+export type ModuleKey = "rooms" | "finds" | "jobs" | "casual_jobs" | "events" | "flats";
+export const MODULES: ModuleKey[] = ["rooms", "finds", "jobs", "casual_jobs", "events", "flats"];
+// off unless the config asks for them (flats: on once there's a flats: section)
+const OPTIONAL_MODULES: ModuleKey[] = ["events", "flats"];
 export type ItemKey = "bike" | "bed" | "kommode" | "carpet" | "washer" | "chair" | "free";
 export const ITEM_KEYS: ItemKey[] = ["bike", "bed", "kommode", "carpet", "washer", "chair", "free"];
-/** Where each kind of post goes: one forum topic per module, and per find. */
-export type TopicKey = "rooms" | ItemKey | "jobs" | "casual_jobs" | "culture_events" | "career_events" | "sport_events";
-export const TOPIC_KEYS: TopicKey[] = ["rooms", ...ITEM_KEYS, "jobs", "casual_jobs", "culture_events", "career_events", "sport_events"];
+export type FixedTopic = "rooms" | ItemKey | "jobs" | "casual_jobs" | "culture_events" | "career_events" | "sport_events";
+/**
+ * Where each kind of post goes: one forum topic per module and per find, one
+ * per flat search, and one for each person whose jobs are searched on their own.
+ */
+export type TopicKey = FixedTopic | `jobs:${string}` | `flats:${string}`;
+export const TOPIC_KEYS: FixedTopic[] = ["rooms", ...ITEM_KEYS, "jobs", "casual_jobs", "culture_events", "career_events", "sport_events"];
+
+/** Where someone's jobs are searched, and under which rules. */
+export interface Area {
+  cities: City[];
+  near: string[];
+  remote: boolean;
+  student_permit: boolean;
+  situation: string;
+  workingstudentjobs: boolean;
+}
 
 export interface Person {
   id: string;             // what commands and buttons use: /skills diba
@@ -51,6 +65,44 @@ export interface Person {
   full_time_wants: string;
   /** Internships abroad (an Erasmus+ traineeship): which ones they want; "" = none. */
   erasmus: string;
+  /** Senior and lead roles too (left out by default). */
+  senior: boolean;
+  /**
+   * Searched on their own: their own cities, remote or not, permit… (any of
+   * cities, near, remote, student_permit, situation, topic set on the person).
+   * null = together with the others, in the jobs section's cities.
+   */
+  area: Area | null;
+  /** With an area: their cards go to a topic of their own (else the shared jobs topic). */
+  own_topic: boolean;
+}
+
+/** What a flat search leaves out unless it's allowed. */
+export type FlatKind = "shared" | "temporary" | "swap" | "wbs" | "senior" | "students";
+export const FLAT_KINDS: FlatKind[] = ["shared", "temporary", "swap", "wbs", "senior", "students"];
+export type FlatSource = "kleinanzeigen" | "wg_gesucht" | "ohne_makler";
+/** One flat search: whose, where, how much, how big. */
+export interface FlatHunt {
+  id: string;             // what commands use: /flats sam rent 900
+  name: string;           // whose search it is
+  icon: string;
+  city: string;
+  ka: { slug: string; id: string } | null;
+  /** The sites' own search pages, pasted from the browser ("" = not searched). */
+  wg_gesucht: string;
+  ohne_makler: string;
+  radius_km: number;      // around the city (WG-Gesucht: the city itself)
+  max_rent: number;       // a month, warm (all in)
+  min_size: number;       // m²
+  min_rooms: number;
+  spacious: number;       // from this many m² the card says so
+  typical_m2: number;     // the usual cold rent per m² there; 0 = learned from the ads seen
+  allow: FlatKind[];
+  skip: string[];         // title words that leave an ad out
+  about: string;          // who's moving in, for the message to the landlord ("" = no message button)
+  full_name: string;      // signs it
+  telegram: string;
+  active: boolean;
 }
 
 export interface City { name: string; radius_km: number }
@@ -86,11 +138,12 @@ export interface Config {
     xing: boolean;                 // XING's job search: each person's searches, one a tick (traditional German employers post there)
     /** Internships abroad (Erasmus+): where and what to search, for whoever has erasmus set. */
     erasmus: { countries: string[]; searches: string[]; university: string };
-    people: Person[];
+    people: Person[];     // everyone, also those searched on their own (area)
     // daily nudges to apply to one career-centered job (nudge.ts), one per person who has one; /nudge changes them
     nudges: { person: string; mention: string; at: string }[];
   };
   casual_jobs: { radius_km: number; only_city: boolean; sources: CasualSource[]; worth_it: boolean; ages: number[] };   // ages: who's looking (an ad for other ages is left out)
+  flats: FlatHunt[];
   events: {
     culture: boolean; career: boolean;   // the topics; sport only when asked for
     sport: boolean;
@@ -123,9 +176,12 @@ export const ERASMUS_COUNTRIES = ["Netherlands", "Ireland", "Spain", "Portugal",
  * LinkedIn's internship filter alone lets regular jobs through, so the word
  * "intern" is in each.
  */
+export const ERASMUS_SEARCHES = ["data intern", "software intern"];
 /** erasmus: true - the matcher then also reads what they want in general, for their field. */
 export const ERASMUS_DEFAULT = "paid internships in their field";
-export const ERASMUS_SEARCHES = ["data intern", "software intern"];
+
+/** Any of these on a person: their jobs are searched on their own. */
+const AREA_KEYS = ["cities", "near", "remote", "student_permit", "situation", "topic"];
 
 const ICONS = ["🧑‍💻", "👩‍💻", "👨‍💻", "🧑‍🔬", "🧑‍🎓"];
 // words in a search that say nothing about the work itself
@@ -169,7 +225,8 @@ export function normalize(raw: unknown): Config {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, any>;
   const problems: string[] = [];
   const city = str(r.city);
-  const want = (k: ModuleKey) => bool(r.modules?.[k], !OPTIONAL_MODULES.includes(k));
+  const hunts = Array.isArray(r.flats) ? r.flats : r.flats && typeof r.flats === "object" ? [r.flats] : [];
+  const want = (k: ModuleKey) => bool(r.modules?.[k], k === "flats" ? hunts.length > 0 : !OPTIONAL_MODULES.includes(k));
   const modules = Object.fromEntries(MODULES.map((k) => [k, want(k)])) as Record<ModuleKey, boolean>;
   const off = (k: ModuleKey, why: string) => { if (modules[k]) problems.push(`${k}: ${why}`); modules[k] = false; };
   if (!city) for (const k of MODULES) off(k, "no city set");
@@ -180,6 +237,8 @@ export function normalize(raw: unknown): Config {
   const topics_mode = t === "none" || t === false ? "none" : "auto";
   if (t && typeof t === "object")
     for (const k of TOPIC_KEYS) if (Number(t[k]) > 0) topics[k] = Number(t[k]);
+  // "topic:" on a person or a flat search: its id, or "own" (created when first needed)
+  const ownTopic = (key: TopicKey, x: unknown) => { if (Number(x) > 0) topics[key] = Number(x); };
 
   // ---- rooms
   const rooms = (r.rooms ?? {}) as Profile;
@@ -215,6 +274,14 @@ export function normalize(raw: unknown): Config {
   const student_permit = bool(j.student_permit, false);
   const shared = str(j.availability, student_permit
     ? `student in ${city}, as a Werkstudent up to 20 hours a week during the semester` : `based in ${city}`);
+  const citiesOf = (x: unknown): City[] => (Array.isArray(x) ? x : typeof x === "string" ? [x] : [])
+    .map((c: any) => (typeof c === "string" ? { name: c.trim(), radius_km: 50 } : { name: str(c?.name), radius_km: num(c?.radius_km, 50) }))
+    .filter((c: City) => c.name);
+  const cities = citiesOf(j.cities).length ? citiesOf(j.cities) : [{ name: city, radius_km: 50 }];
+  const near = list(j.near), remote = bool(j.remote, true), wsj = bool(j.workingstudentjobs, true);
+  /** What the matcher is told about someone on a student permit. */
+  const permitText = (who: string, one: boolean, at: string) => `${one ? `${who} is a student` : "They are students"} in ${at} on a student residence permit: ` +
+    `they may work up to 20 hours a week during the semester (Werkstudent jobs and internships fit); a full-time job does not fit that permit.`;
   const people: Person[] = [];
   (Array.isArray(j.people) ? j.people : []).forEach((p: any, i: number) => {
     const name = str(p?.name);
@@ -226,17 +293,31 @@ export function normalize(raw: unknown): Config {
     const words = list(p?.title_words);
     const bad = words.find((w) => { try { new RegExp(w); return false; } catch { return true; } });
     if (bad !== undefined) return problems.push(`jobs: ${name}'s title word "${bad}" isn't a valid pattern`);
+    // searched on their own once they have cities, rules or a topic of their own; what they don't set is the shared one
+    const own = AREA_KEYS.some((k) => p[k] !== undefined && p[k] !== null);
+    const home = str(p.city, own && citiesOf(p.cities).length ? citiesOf(p.cities)[0].name : city);
+    const permit = own ? bool(p.student_permit, student_permit) : student_permit;
+    const area: Area | null = !own ? null : {
+      cities: citiesOf(p.cities).length ? citiesOf(p.cities) : cities,
+      // the shared near-by cities belong to the shared cities
+      near: p.near !== undefined ? list(p.near) : citiesOf(p.cities).length ? [] : near,
+      remote: bool(p.remote, remote), student_permit: permit,
+      situation: str(p.situation, permit ? permitText(name, true, home) : ""),
+      workingstudentjobs: bool(p.workingstudentjobs, permit && wsj),
+    };
+    if (own) ownTopic(`jobs:${id}`, p.topic);
     people.push({
       id, name, full_name: str(p.full_name, name), icon: str(p.icon, ICONS[i % ICONS.length]),
       field: str(p.field, `${name}'s`), wants: str(p.wants, searches.join(", ")), searches,
       // by default: the words of the searches themselves ("Data Analyst" -> data, analyst)
       title_words: words.length ? words
         : [...new Set(searches.flatMap((s) => s.toLowerCase().split(/[^\p{L}\d+#.]+/u)).filter((w) => w.length > 1 && !GENERIC.has(w)))],
-      summary: str(p.summary), skills: list(p.skills), cv: str(p.cv), availability: str(p.availability, shared),
+      summary: str(p.summary), skills: list(p.skills), cv: str(p.cv), availability: str(p.availability, !own ? shared : permit
+        ? `student in ${home}, as a Werkstudent up to 20 hours a week during the semester` : `based in ${home}`),
       active: bool(p.active, true),
       german_max: /^(none|[abc][12])$/i.test(str(p.german_max)) ? str(p.german_max).toLowerCase() : "",
       contact: Array.isArray(p.contact) ? list(p.contact) : p.contact && typeof p.contact === "object" ? Object.values(p.contact).map((v) => str(v)).filter(Boolean) : list(p.contact),
-      city: str(p.city, city),
+      city: home,
       // local: { Cottbus: [Cottbus, Spremberg, …] } - the city to say, and the towns that count as it
       local: p.local && typeof p.local === "object" && !Array.isArray(p.local)
         ? Object.entries(p.local).map(([place, towns]) => ({ place: str(place), towns: [...new Set([str(place), ...list(towns)])].filter(Boolean) })).filter((l) => l.place)
@@ -249,24 +330,20 @@ export function normalize(raw: unknown): Config {
       // erasmus: true, or which internships abroad (a sentence for the matcher)
       erasmus: p.erasmus === true ? ERASMUS_DEFAULT : typeof p.erasmus === "string" ? p.erasmus.trim() : "",
       languages: [...new Set(["german", "english", ...list(p.languages).map((l) => l.toLowerCase())])],
+      senior: bool(p.senior, false),
+      area,
+      own_topic: own && !/^(shared|jobs|none)$/i.test(str(p.topic, "own")),
     });
   });
   if (modules.jobs && !people.length) off("jobs", "jobs.people is empty");
-  const cities: City[] = (Array.isArray(j.cities) ? j.cities : [])
-    .map((c: any) => (typeof c === "string" ? { name: c, radius_km: 50 } : { name: str(c?.name), radius_km: num(c?.radius_km, 50) }))
-    .filter((c: City) => c.name);
+  const together = people.filter((p) => !p.area);      // whom the shared situation is about
   const jobs = {
     student_permit,
-    situation: str(j.situation, student_permit
-      ? `${people.length === 1 ? `${people[0].name} is a student` : "They are students"} in ${city} on a student residence permit: ` +
-        `they may work up to 20 hours a week during the semester (Werkstudent jobs and internships fit); a full-time job does not fit that permit.`
-      : ""),
-    cities: cities.length ? cities : [{ name: city, radius_km: 50 }],
-    near: list(j.near),
-    remote: bool(j.remote, true),
+    situation: str(j.situation, student_permit ? permitText(together[0]?.name ?? "", together.length === 1, city) : ""),
+    cities, near, remote,
     arbeitnow: bool(j.arbeitnow, true),
-    workingstudentjobs: bool(j.workingstudentjobs, true),
-      xing: bool(j.xing, false),
+    workingstudentjobs: wsj,
+    xing: bool(j.xing, false),
     // internships abroad, for whoever has erasmus: on (searched by scripts/linkedin.mjs --erasmus)
     erasmus: {
       countries: list(j.erasmus?.countries).length ? list(j.erasmus.countries) : ERASMUS_COUNTRIES,
@@ -282,6 +359,37 @@ export function normalize(raw: unknown): Config {
       .filter((n: any, i: number, all: any[]) => n.person && all.findIndex((m: any) => m.person === n.person) === i),
   };
 
+  // ---- flats
+  const flats: FlatHunt[] = [];
+  hunts.forEach((h: any, i: number) => {
+    const at = str(h?.city, city), name = str(h?.name) || at;
+    const id = slugify(str(h?.id) || name).slice(0, 30);      // it goes on buttons, which hold little
+    if (!id) return problems.push(`flats: search ${i + 1} has no name or city`);
+    if (flats.some((q) => q.id === id)) return problems.push(`flats: two searches are called ${id}`);
+    const place = parseKa(h.kleinanzeigen) ?? (h.kleinanzeigen === undefined && at === city ? ka : null);
+    if (h.kleinanzeigen && h.kleinanzeigen !== "off" && h.kleinanzeigen !== false && !place) return problems.push(`flats: ${name}'s kleinanzeigen isn't a Kleinanzeigen search URL for ${at}`);
+    const page = (key: "wg_gesucht" | "ohne_makler", host: string): string => {
+      const u = str(h[key]);
+      if (!u || /^(off|no|false)$/i.test(u)) return "";
+      if (new RegExp(`^https://(www\\.)?${host.replace(".", "\\.")}/\\S+$`).test(u)) return u;
+      problems.push(`flats: ${name}'s ${key} isn't a ${host} search address`);
+      return "";
+    };
+    const hunt: FlatHunt = {
+      id, name, icon: str(h.icon, "🏡"), city: at, ka: place,
+      wg_gesucht: page("wg_gesucht", "wg-gesucht.de"), ohne_makler: page("ohne_makler", "ohne-makler.net"),
+      radius_km: num(h.radius_km, 10), max_rent: num(h.max_rent, 1000), min_size: num(h.min_size, 0), min_rooms: num(h.min_rooms, 0),
+      spacious: num(h.spacious, Math.round(num(h.min_size, 48) * 1.25)), typical_m2: num(h.typical_m2, 0),
+      allow: list(h.allow).map((a) => a.toLowerCase()).filter((a): a is FlatKind => FLAT_KINDS.includes(a as FlatKind)),
+      skip: list(h.skip).map((w) => w.toLowerCase()), about: str(h.about), full_name: str(h.full_name, str(h.name)),
+      telegram: str(h.telegram), active: bool(h.active, true),
+    };
+    if (!hunt.ka && !hunt.wg_gesucht && !hunt.ohne_makler) return problems.push(`flats: ${name}'s search has nowhere to look (kleinanzeigen, wg_gesucht or ohne_makler)`);
+    ownTopic(`flats:${id}`, h.topic);
+    flats.push(hunt);
+  });
+  if (modules.flats && !flats.length) off("flats", hunts.length ? "no search in it works" : "there is no flats: section");
+
   const e = r.events ?? {};
   const events = {
     culture: bool(e.culture?.on ?? e.culture, true), career: bool(e.career?.on ?? e.career, true),
@@ -294,7 +402,7 @@ export function normalize(raw: unknown): Config {
   if (events.meetup_groups.length && !events.sources.includes("meetup")) events.sources.push("meetup");
 
   return {
-    city, ka, modules, problems, topics, topics_mode, rooms, finds, jobs, events,
+    city, ka, modules, problems, topics, topics_mode, rooms, finds, jobs, flats, events,
     casual_jobs: {
       radius_km: num(r.casual_jobs?.radius_km, 25), only_city: bool(r.casual_jobs?.only_city, false),
       worth_it: bool(r.casual_jobs?.worth_it, false),

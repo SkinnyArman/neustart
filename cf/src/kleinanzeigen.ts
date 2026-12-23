@@ -64,6 +64,7 @@ export function parseListing(html: string): Ad[] {
       snippet: unescapeHtml(snippet).trim(),
       rent: price ? txt(price[1]) : "",
       size: size ? `${size[1]} m²` : "",
+      rooms: ROOMS.exec(blk)?.[1] ?? "",
       district: place + (distance ? ` · ${distance}` : ""),
       image,
       seeking: "",
@@ -74,9 +75,13 @@ export function parseListing(html: string): Ad[] {
   return out;
 }
 
-const DESC = /id="viewad-description-text"[^>]*>([\s\S]*?)<\/p>/;
+// The ad page exists twice since December 2026: the description is a <p> or a
+// <div>, the fields are "addetailslist" items or plain <span> pairs.
+const DESC = /id="viewad-description-text"[^>]*>([\s\S]*?)<\/(?:p|div)>/;
 const DETAIL =
   /<li class="addetailslist--detail">\s*([^<]+?)\s*<span[^>]*>\s*([\s\S]*?)\s*<\/span>/g;
+
+const DETAIL_NEW = /<li class="[^"]*justify-between[^"]*"[^>]*><span[^>]*>([^<]+)<\/span><span[^>]*>([^<]*)<\/span><\/li>/g;
 
 /** [description, {"Verfügbar ab": "November 2026", ...}] */
 export function parseAd(html: string): [string, Record<string, string>] {
@@ -89,6 +94,7 @@ export function parseAd(html: string): [string, Record<string, string>] {
   }
   const details: Record<string, string> = {};
   for (const d of html.matchAll(DETAIL)) details[unescapeHtml(d[1]).trim()] = txt(d[2]);
+  if (!Object.keys(details).length) for (const d of html.matchAll(DETAIL_NEW)) details[unescapeHtml(d[1]).trim()] = txt(d[2]);
   return [text, details];
 }
 

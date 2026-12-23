@@ -121,10 +121,13 @@ const ADJUST: Record<string, string> = {
   de: "Rewrite it in German, as a proper Anschreiben with \"Sie\" (subject, salutation and closing in German too).",
   en: "Rewrite it in English (subject, salutation and closing in English too).",
 };
-/** Rework with the budget model: shorter, more formal, more casual, the other language - or fix the listed problems. */
-export async function adjustLetter(ai: AI, model: string, l: Letter, how: string, cv: string, notes: string[] = []): Promise<Letter> {
+/**
+ * Rework with the budget model: shorter, more formal, more casual, the other language - or fix the listed problems.
+ * availability: what this letter says about it - else a full-time letter gets the CV's student hours back.
+ */
+export async function adjustLetter(ai: AI, model: string, l: Letter, how: string, cv: string, notes: string[] = [], availability = ""): Promise<Letter> {
   const sys = `You edit a job application letter so it reads like a person wrote it. Keep every fact as it is; never add experience, tools or numbers that aren't in the letter, the CV or what the applicant told you, never mention what the applicant lacks. Whatever the applicant told you is true and wins over the letter as it is. Mix very short and longer sentences, no dashes as punctuation, no "not X but Y" / "nicht nur ... sondern auch", no recaps, no stock phrases (${STOCK.join(", ")}). Return the same JSON shape: {"lang", "subject", "salutation", "body", "closing", "why"}.`;
-  const user = `=== CV ===\n${cv.slice(0, 4000)}\n\n${notesBlock(notes)}=== LETTER ===\n${JSON.stringify(l)}\n\n=== DO ===\n${ADJUST[how] ?? how}`;
+  const user = `=== CV ===\n${cv.slice(0, 4000)}\n\n${notesBlock(notes)}${availability ? `=== AVAILABILITY FOR THIS JOB (wins over the CV; keep what the letter says about it) ===\n${availability}\n\n` : ""}=== LETTER ===\n${JSON.stringify(l)}\n\n=== DO ===\n${ADJUST[how] ?? how}`;
   return parseLetter(await ai(model, sys, user, true));
 }
 

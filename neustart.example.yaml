@@ -25,6 +25,7 @@ modules:
   jobs: true           # jobs for the people below, with an application tracker
   casual_jobs: true    # Minijobs around the city, with the pay
   events: false        # cultural, career and sport events (see events: below)
+  # flats: true        # whole flats to rent; on by itself once there's a flats: section
 
 # Forum topics. Each new topic starts with a short note on what comes there,
 # the budget, and how to change it. Make the Telegram group a forum ("Topics" on) and the bot an
@@ -106,9 +107,54 @@ jobs:
         Python automation that cut weekly reporting time in half.
       # icon: "🧑‍💻"
       # active: false      # pause someone's search without deleting them
+      # senior: true       # senior and lead roles too (left out by default)
+
+    # Someone whose search is different - another city, no student permit - is
+    # searched on their own as soon as one of the settings below is set on them,
+    # and gets a topic, a board, a waiting list and a tracker of their own. What
+    # you leave out is taken from the jobs: section above.
+    # - name: Sam
+    #   searches: [Marketing Manager, Marketing Assistenz Teilzeit]
+    #   cities:                            # on-site here…
+    #     - { name: Bamberg, radius_km: 20 }
+    #     - { name: Nürnberg, radius_km: 25 }
+    #   remote: true                       # …or fully remote from anywhere in Germany
+    #   student_permit: false              # full-time and part-time jobs alike
+    #   near: [Fürth, Erlangen]            # towns where a hybrid job is fine too
+    #   situation: "…"                     # what the AI should know about their permit or plans
+    #   topic: own                         # own (default), a topic's id, or shared (the Jobs topic)
+    #   summary: "…"                       # and the rest as for Alex: wants, title_words, skills, cv…
     # - name: Robin
     #   searches: [Werkstudent Frontend, React]
     #   ...
+
+# ============================================================
+#  FLATS - whole flats to rent (no AI, except the message on tap)
+#
+#  One search, or a list of them; each gets a topic of its own. Take the #
+#  off to use it. /flats in Telegram changes the limits later.
+# ============================================================
+# flats:
+#   - name: Sam                  # whose search it is (default: the city)
+#     city: Bamberg              # default: the city at the top
+#     max_rent: 950              # a month, warm (all in)
+#     min_size: 50               # m²
+#     min_rooms: 2
+#     radius_km: 10              # around the city
+#     # Kleinanzeigen is looked up from the city's name (or paste its address:
+#     # kleinanzeigen: …, or off). For the other two, open the site, search the
+#     # city and paste the address; leave one out to skip that site.
+#     wg_gesucht: https://www.wg-gesucht.de/wohnungen-in-Bamberg.5.2.1.0.html
+#     ohne_makler: https://www.ohne-makler.net/immobilien/wohnung-mieten/bayern/bamberg/
+#     spacious: 65               # from this many m² a card says 📐 Spacious (default: min_size + 25%)
+#     # typical_m2: 11           # the usual cold rent per m² there; left out, it's learned from the ads
+#     # allow: [temporary]       # left out unless allowed: shared, temporary, swap, wbs, senior, students
+#     # skip: [souterrain]       # title words that leave an ad out
+#     # telegram: "@sam"         # /flats typed anywhere shows them their own search
+#     # topic: 56                # a topic you made yourself (default: own, created when first needed)
+#     # Who's moving in, for the ✍️ Message button (no button without it):
+#     # about: "One person, permanent job in marketing, non-smoker, no pets. From March 2027. SCHUFA and payslips ready."
+#     # full_name: Sam Example   # signs the message
 
 # ============================================================
 #  CASUAL JOBS - Minijobs from the Jobbörse, no AI

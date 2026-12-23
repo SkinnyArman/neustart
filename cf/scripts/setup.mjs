@@ -13,7 +13,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { randomBytes } from "node:crypto";
 import {
-  CF, CONFIG_FILE, ROOT, check, kvSql, lookupKa, readConfigFile, readEnv, readToml, setTomlValue,
+  CF, CONFIG_FILE, ROOT, check, kvSql, lookupFlats, lookupKa, readConfigFile, readEnv, readToml, setTomlValue,
   summary, tomlValue, wrangler, writeToml,
 } from "./lib.mjs";
 
@@ -49,6 +49,7 @@ if (!raw.kleinanzeigen && raw.city && raw.modules?.finds !== false && !DRY) {
   try { raw.kleinanzeigen = await lookupKa(String(raw.city)); console.log(`  Kleinanzeigen: ${raw.city} is ${raw.kleinanzeigen}`); }
   catch (e) { console.log(`  Couldn't look up ${raw.city} on Kleinanzeigen: ${e.message}`); }
 }
+if (!DRY) await lookupFlats(raw, (m) => console.log(`  ${m}`));
 const cfg = await check(raw);
 console.log(summary(cfg).replace(/^/gm, "  "));
 if (cfg.problems.length) fail(`Fix these in ${CONFIG} first:\n${cfg.problems.map((p) => `  - ${p}`).join("\n")}`);
@@ -100,9 +101,10 @@ if (!DRY) {
     const mem = await tgApi(env.TELEGRAM_BOT_TOKEN, "getChatMember", { chat_id: env.TELEGRAM_CHAT_ID, user_id: Number(env.BOT_ID) });
     // only the topics this config will post to and doesn't name itself
     const wanted = [
-      ...(cfg.modules.rooms ? ["rooms"] : []), ...(cfg.modules.jobs ? ["jobs"] : []), ...(cfg.modules.casual_jobs ? ["casual_jobs"] : []),
+      ...(cfg.modules.rooms ? ["rooms"] : []), ...(cfg.modules.jobs ? [...new Set(cfg.jobs.people.map((p) => (p.own_topic ? `jobs:${p.id}` : "jobs")))] : []), ...(cfg.modules.casual_jobs ? ["casual_jobs"] : []),
       ...(cfg.modules.finds ? Object.keys(cfg.finds.items).filter((k) => cfg.finds.items[k].on) : []),
       ...(cfg.modules.events ? [...(cfg.events.culture ? ["culture_events"] : []), ...(cfg.events.career ? ["career_events"] : [])] : []),
+      ...(cfg.modules.flats ? cfg.flats.map((h) => `flats:${h.id}`) : []),
     ];
     const missing = wanted.every((k) => cfg.topics[k]) ? [] : [
       ...(chat.result.is_forum ? [] : ["turn on Topics in the group's settings"]),

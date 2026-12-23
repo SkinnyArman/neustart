@@ -7,11 +7,12 @@ compatibility_date = "2026-09-01"
 #   finds        :05, :15, …: check the most overdue search, rate up to two ads
 #   jobs         :03, :13, …: two Jobbörse searches, match up to three jobs
 #   casual jobs  :07, :17, …: the Minijob search every 30 min, post up to five
+#   flats        :09, :19, … (on the casual jobs' trigger): one results page, post up to three
 #   events       :01, :11, …: one event source per tick, post up to four
 # (five triggers: the free plan's limit)
 # What each module looks for, and where, is in the config (neustart.yaml).
 [triggers]
-crons = ["*/2 * * * *", "5,15,25,35,45,55 * * * *", "3,13,23,33,43,53 * * * *", "7,17,27,37,47,57 * * * *", "1,11,21,31,41,51 * * * *"]
+crons = ["*/2 * * * *", "5,15,25,35,45,55 * * * *", "3,13,23,33,43,53 * * * *", "7,9,17,19,27,29,37,39,47,49,57,59 * * * *", "1,11,21,31,41,51 * * * *"]
 
 [[d1_databases]]
 binding = "DB"
@@ -19,6 +20,6 @@ database_name = "wg-finder"
 database_id = "2982a6b8-3107-401c-bed5-7a30249781f6"
 
 [vars]
-OPENAI_MODEL = "gpt-5.6-terra"
+OPENAI_MODEL = "gpt-6.1-terra"
 # rating bike and furniture ads is a small job: the budget model
 FINDS_MODEL = "gpt-5.6-luna"

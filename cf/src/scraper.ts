@@ -19,6 +19,7 @@ export interface Ad {
   title: string;
   rent: string;
   size: string;
+  rooms?: string;            // "2,5" (Kleinanzeigen flats)
   district: string;
   image: string;
   seeking: "" | "any" | "female" | "male";
@@ -39,6 +40,13 @@ export class Blocked extends Error {
     this.source = source;
   }
 }
+
+/**
+ * The page isn't there any more (404, 410): the ad was taken down, the site
+ * isn't refusing us. Still a Blocked for callers that only look at a search
+ * page, where a missing page is a reason to wait too.
+ */
+export class Gone extends Blocked {}
 
 /**
  * wg-gesucht serves an "Überprüfung" page when it wants a captcha.
@@ -68,8 +76,11 @@ export interface CookieJar {
  * JavaScript; we can't, so once Akamai flags the session every request
  * carrying them is refused (seen on Kleinanzeigen: 403 "IP-Bereich
  * vorübergehend gesperrt" with them, 200 without). Never keep or send them.
+ *
+ * And __ka_vip-astro-v1, with which Kleinanzeigen (December 2026) serves its
+ * new ad page: 2-3 MB instead of 0.2, too much for a free Worker's CPU time.
  */
-const BOT_COOKIE = /^(_abck|bm_[a-z]+|ak_bmsc)$/i;
+const BOT_COOKIE = /^(_abck|bm_[a-z]+|ak_bmsc|__ka_vip-astro[\w-]*)$/i;
 
 function mergeCookies(existing: string, setCookie: string[]): string {
   const jar = new Map<string, string>();
@@ -107,6 +118,7 @@ export async function get(url: string, jar?: CookieJar): Promise<string> {
 
   const ka = url.includes("kleinanzeigen.de");
   const site = ka ? "Kleinanzeigen" : "wg-gesucht";
+  if (r.status === 404 || r.status === 410) throw new Gone(`HTTP ${r.status} from ${site}`, ka ? "ka" : "wg");
   if (r.status !== 200) throw new Blocked(`HTTP ${r.status} from ${site}`, ka ? "ka" : "wg");
   const html = await r.text();
   if (ka ? kaIsBlocked(html) : isCaptcha(html))

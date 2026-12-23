@@ -57,4 +57,12 @@ ok("who the WG wants, from the ad page", () => {
   assert.equal(S.parseSeeking(ad("Mann zwischen 18 und 99 Jahren")), "male");
   assert.equal(S.parseSeeking("<p>no section</p>"), "");
 });
+// one ad's page: taken down is not the same as refusing us
+const real = globalThis.fetch, noCookies = { read: async () => null, write: async () => {} };
+for (const [status, gone] of [[404, true], [410, true], [403, false]]) {
+  globalThis.fetch = async () => new Response("", { status });
+  const e = await S.get("https://www.wg-gesucht.de/wg-zimmer-in-X.1.html", noCookies).then(() => null, (x) => x);
+  ok(`${status} is ${gone ? "an ad taken down, not a block" : "a block"}`, () => { assert.ok(e instanceof S.Blocked); assert.equal(e instanceof S.Gone, gone); });
+}
+globalThis.fetch = real;
 console.log(`\nall ${pass} wg card checks passed`);

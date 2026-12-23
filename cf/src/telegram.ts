@@ -91,8 +91,9 @@ export class Telegram {
   }
 
   /** A photo's caption (editText only works on text messages). */
-  editCaption(chatId: number | string, messageId: number, caption: string) {
-    return this.call("editMessageCaption", { chat_id: chatId, message_id: messageId, caption, parse_mode: "HTML" });
+  editCaption(chatId: number | string, messageId: number, caption: string, rows?: Button[][]) {
+    return this.call("editMessageCaption", { chat_id: chatId, message_id: messageId, caption, parse_mode: "HTML",
+      ...(rows ? { reply_markup: { inline_keyboard: rows } } : {}) });
   }
 
   /** The chat this bot posts to by default. */

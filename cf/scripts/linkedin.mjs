@@ -73,20 +73,25 @@ export function parseJob(html) {
 
 /**
  * The searches: each active person's, a few terms per query, in each of the
- * config's cities - and, with remote on, once in all of Germany for remote
- * and hybrid jobs (the bot keeps the ones that need presence rarely, or in a
- * city close by).
+ * config's cities (their own, for someone with an area) - and, with remote on,
+ * once in all of Germany for remote and hybrid jobs (the bot keeps the ones
+ * that need presence rarely, or in a city close by).
  */
 export function queriesFor(cfg, active, opts = {}) {
   // someone who takes jobs anywhere: the Germany-wide search with every job, not only remote and hybrid ones
-  const lists = opts.searches?.length ? [{ terms: opts.searches, anywhere: false }]
-    : cfg.jobs.people.filter((p) => active.includes(p.id)).map((p) => ({ terms: p.searches, anywhere: !!p.anywhere }));
-  const perPerson = lists.map(({ terms, anywhere }) => {
+  const list = (p) => ({ terms: p.searches, anywhere: !!p.anywhere, at: p.area ?? cfg.jobs, ...(p.area ? { scope: p.id } : {}) });
+  const people = cfg.jobs.people.filter((p) => active.includes(p.id));
+  // jobs.linkedin.searches stands in for those searched together; someone with their own area keeps theirs
+  const lists = opts.searches?.length
+    ? [...(people.some((p) => !p.area) || !people.length ? [{ terms: opts.searches, anywhere: false, at: cfg.jobs }] : []), ...people.filter((p) => p.area).map(list)]
+    : people.map(list);
+  const perPerson = lists.map(({ terms, anywhere, at, scope }) => {
     const groups = [];
     for (let i = 0; i < terms.length; i += TERMS_PER_QUERY)
       groups.push(terms.slice(i, i + TERMS_PER_QUERY).map((t) => `"${t}"`).join(" OR "));
-    return groups.flatMap((keywords) => [...cfg.jobs.cities.map((c) => ({ keywords, location: c.name })),
-      ...(anywhere ? [{ keywords, location: "Germany", anywhere: true }] : cfg.jobs.remote ? [{ keywords, location: "Germany", remote: true }] : [])]);
+    return groups.flatMap((keywords) => [...at.cities.map((c) => ({ keywords, location: c.name })),
+      ...(anywhere ? [{ keywords, location: "Germany", anywhere: true }] : at.remote ? [{ keywords, location: "Germany", remote: true }] : [])])
+      .map((q) => (scope ? { ...q, scope } : q));      // whose own search it is: the bot keeps their jobs apart
   });
   // taking turns: one person's searches don't all come before the next one's
   // (LinkedIn often stops a run after a few requests)
@@ -168,17 +173,18 @@ export async function run(cfg, { fetch, sleep, now, state = STATE, env, log = ()
       p.done++;
       next = (start + p.done) % all.length;
       // handed to the bot at once: a refusal later loses nothing
-      const jobs = parseSearch(html).filter((c) => !seen.has(c.id)).map((c) => {
-        seen.add(c.id);
+      const mine = (id) => `${q.scope ?? ""}:${id}`;
+      const jobs = parseSearch(html).filter((c) => !seen.has(mine(c.id))).map((c) => {
+        seen.add(mine(c.id));
         return { id: `li:${c.id}`, source: "LinkedIn", title: c.title, company: c.company, place: c.place,
           url: `https://www.linkedin.com/jobs/view/${c.id}`, remote: /remote/i.test(c.place), kind: q.abroad ? "Internship" : "",
           wide: !!(q.remote || q.anywhere), ...(q.abroad ? { abroad: true } : {}) };
       });
       p.found += jobs.length;
       if (jobs.length) {
-        const unknown = new Set((await bot({ op: "known", jobs })).unknown);
+        const unknown = new Set((await bot({ op: "known", jobs, ...(q.scope ? { scope: q.scope } : {}) })).unknown);
         const fresh = jobs.filter((j) => unknown.has(j.id));
-        if (fresh.length) await bot({ op: "add", jobs: fresh });
+        if (fresh.length) await bot({ op: "add", jobs: fresh, ...(q.scope ? { scope: q.scope } : {}) });
         p.handed += fresh.length;
         log(`  ${jobs.length} found, ${fresh.length} new → handed to the bot`);
       } else log("  nothing found");

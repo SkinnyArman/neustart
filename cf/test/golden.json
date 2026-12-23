@@ -5844,7 +5844,7 @@
      },
      {
       "role": "user",
-      "content": "=== CV ===\nDiba CV: two data jobs, SQL -50% reporting time.\n\n=== LETTER ===\n{\"lang\":\"de\",\"subject\":\"Bewerbung als Werkstudent Data\",\"salutation\":\"Sehr geehrte Damen und Herren,\",\"body\":\"Ihr Dashboard-Team hat mich angesprochen.\\n\\nSQL und Python nutze ich täglich.\\n\\nIch kann 20 Stunden pro Woche arbeiten.\",\"closing\":\"Mit freundlichen Grüßen\",\"why\":\"Weil Ihr Team Daten nutzt.\"}\n\n=== DO ===\nFix these problems: the number \"20\" isn't in the CV or the ad."
+      "content": "=== CV ===\nDiba CV: two data jobs, SQL -50% reporting time.\n\n=== AVAILABILITY FOR THIS JOB (wins over the CV; keep what the letter says about it) ===\nmaster's student in Cottbus, as a Werkstudent up to 20 hours a week during the semester\n\n=== LETTER ===\n{\"lang\":\"de\",\"subject\":\"Bewerbung als Werkstudent Data\",\"salutation\":\"Sehr geehrte Damen und Herren,\",\"body\":\"Ihr Dashboard-Team hat mich angesprochen.\\n\\nSQL und Python nutze ich täglich.\\n\\nIch kann 20 Stunden pro Woche arbeiten.\",\"closing\":\"Mit freundlichen Grüßen\",\"why\":\"Weil Ihr Team Daten nutzt.\"}\n\n=== DO ===\nFix these problems: the number \"20\" isn't in the CV or the ad."
      }
     ]
    }
@@ -6152,7 +6152,7 @@
      },
      {
       "role": "user",
-      "content": "=== CV ===\nArman CV: React Native app.\n\n=== LETTER ===\n{\"lang\":\"de\",\"subject\":\"Bewerbung als Werkstudent Data\",\"salutation\":\"Sehr geehrte Damen und Herren,\",\"body\":\"Ihr Dashboard-Team hat mich angesprochen.\\n\\nSQL und Python nutze ich täglich.\\n\\nIch kann 20 Stunden pro Woche arbeiten.\",\"closing\":\"Mit freundlichen Grüßen\",\"why\":\"Weil Ihr Team Daten nutzt.\"}\n\n=== DO ===\nFix these problems: claims \"SQL\", which isn't in the CV."
+      "content": "=== CV ===\nArman CV: React Native app.\n\n=== AVAILABILITY FOR THIS JOB (wins over the CV; keep what the letter says about it) ===\nmaster's student in Cottbus, as a Werkstudent up to 20 hours a week during the semester\n\n=== LETTER ===\n{\"lang\":\"de\",\"subject\":\"Bewerbung als Werkstudent Data\",\"salutation\":\"Sehr geehrte Damen und Herren,\",\"body\":\"Ihr Dashboard-Team hat mich angesprochen.\\n\\nSQL und Python nutze ich täglich.\\n\\nIch kann 20 Stunden pro Woche arbeiten.\",\"closing\":\"Mit freundlichen Grüßen\",\"why\":\"Weil Ihr Team Daten nutzt.\"}\n\n=== DO ===\nFix these problems: claims \"SQL\", which isn't in the CV."
      }
     ]
    }
@@ -9553,6 +9553,78 @@
   },
   {
    "url": "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v6/jobs?was=Werkstudent+Business+Intelligence&veroeffentlichtseit=7&size=50"
+  },
+  {
+   "url": "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v4/jobdetails/MTAwMTI="
+  },
+  {
+   "url": "https://api.openai.com/v1/chat/completions",
+   "method": "POST",
+   "body": {
+    "model": "gpt-5.6-luna",
+    "response_format": {
+     "type": "json_object"
+    },
+    "messages": [
+     {
+      "role": "system",
+      "content": "You match German job ads to two job seekers. Both are non-EU master's students in Cottbus on a student residence permit: they may work up to 20 hours a week during the semester (Werkstudent jobs and internships fit); a full-time job does not fit that permit.\n\nDIBA wants: Data Scientist (not senior), Data Analyst, Data Engineer, BI/analytics roles - Werkstudent roles first, then internships and junior roles.\nARMAN wants: frontend / web / React / React Native / mobile developer roles - Werkstudent first, then junior or mid-level.\n\nReturn JSON only:\n{\"for\": \"diba\"|\"arman\"|\"both\"|\"none\", \"reason\": string, \"kind\": \"werkstudent\"|\"internship\"|\"thesis\"|\"part-time\"|\"full-time\"|\"other\", \"why\": string, \"gaps\": [string], \"german\": string, \"hours\": string, \"start\": string, \"deadline\": string, \"onsite\": string, \"lang\": \"de\"|\"en\", \"skills\": [string]}\n\nfor: who should apply, from the profiles below. \"none\" for senior roles, unrelated work, roles needing far more experience than they have, roles requiring native German, and full-time jobs - including a regular job whose ad never says it's for students, part-time or an internship (in Germany those are full-time). Keep Werkstudent jobs, internships, thesis positions and jobs that say part-time is possible. If \"none\", give reason (max 8 words, \"full-time\" for full-time jobs) and leave the rest empty. They live in Berlin or Cottbus and can work there on-site, or remotely from home. A job elsewhere in Germany fits only if it's fully remote or asks for presence rarely (a few days a month at most), or if it's hybrid in Berlin, Cottbus. Answer \"none\" with reason \"on-site in <city>\" if it needs regular presence anywhere else.\nwhy: one line, under 110 characters, why it fits that person - name the concrete overlap.\ngaps: 0-3 short things the ad asks for that the profile doesn't show, each with a hint how to cover it if there is one (e.g. \"dbt - mention the SQL reporting pipelines from the last job\").\ngerman: the German level the ad needs, short (\"C1 / fluent\", \"basic\", \"not needed\"). hours: hours a week if stated, else \"\". start/deadline: as stated, else \"\". lang: the ad's language.\nonsite: where the work happens and how often in person, short: \"fully remote\", \"remote, on-site 1 day/month in Munich\", \"hybrid, 2 days/week in Leipzig\", \"on-site in Berlin\"; \"\" if the ad doesn't say.\nskills: up to 8 concrete skills/tools the ad asks for, short canonical names (\"Power BI\", \"dbt\", \"TypeScript\").\nNever invent facts about the people."
+     },
+     {
+      "role": "user",
+      "content": "Searching right now: DIBA and ARMAN only - never return anyone else.\n\nDIBA: Data scientist, MDS student\nSkills: Python, SQL, Power BI\n\nARMAN: Frontend developer\nSkills: React, React Native, Vue\n\n=== JOB ===\nTitle: Werkstudent Data Analytics (m/w/d)\nCompany: BASF SE\nPlace: Berlin · home office possible\nType: student/intern\n\nAufgaben bei 10012: SQL, Python, Dashboards mit Tableau. Deutsch B2. 20 Std./Woche.\nDu arbeitest mit unserem Analytics-Team an Berichten für den Vertrieb und bereitest Kennzahlen für die Geschäftsführung auf.\nDu arbeitest mit unserem Analytics-Team an Berichten für den Vertrieb und bereitest Kennzahlen für die Geschäftsführung auf.\nDu arbeitest mit unserem Analytics-Team an Berichten für den Vertrieb und bereitest Kennzahlen für die Geschäftsführung auf.\nDu arbeitest mit unserem Analytics-Team an Berichten für den Vertrieb und bereitest Kennzahlen für die Geschäftsführung auf.\nDu arbeitest mit unserem Analytics-Team an Berichten für den Vertrieb und bereitest Kennzahlen für die Geschäftsführung auf.\nDu arbeitest mit unserem Analytics-Team an Berichten für den Vertrieb und bereitest Kennzahlen für die Geschäftsführung auf.\nDu arbeitest mit unserem Analytics-Team an Berichten für den Vertrieb und bereitest Kennzahlen für die Geschäftsführung auf.\nApply: https://apply.example/10012"
+     }
+    ]
+   }
+  },
+  {
+   "url": "https://api.telegram.org/botT/sendMessage",
+   "method": "POST",
+   "body": {
+    "chat_id": "-1001234567890",
+    "text": "💼 <b>Werkstudent Data Analytics (m/w/d)</b>\n🏢 BASF SE\n📍 Berlin · home office possible · via Jobbörse\n\n👩‍💻 For Diba · 🎓 Werkstudent\n\n<i>Dashboards and SQL fit</i>\n\n🏠 Where: hybrid (from the listing)\n🗣 German: B2\n⏱ Hours: 20 h/week\n📅 Start: asap\n⏳ Apply by: 15.11.\n\n⚠️ <b>Gaps</b>\n• Tableau - mention Power BI\n\n🔗 <a href=\"https://www.arbeitsagentur.de/jobsuche/jobdetail/10012\">Open the job</a>",
+    "parse_mode": "HTML",
+    "disable_web_page_preview": true,
+    "reply_markup": {
+     "inline_keyboard": [
+      [
+       {
+        "text": "✍️ Cover letter",
+        "callback_data": "jb:letter:diba:ba:10012"
+       },
+       {
+        "text": "📄 CV",
+        "callback_data": "jb:cv:diba:ba:10012"
+       }
+      ],
+      [
+       {
+        "text": "✅ Applied",
+        "callback_data": "jb:applied:diba:ba:10012"
+       },
+       {
+        "text": "🔁 Already applied",
+        "callback_data": "jb:already:diba:ba:10012"
+       }
+      ],
+      [
+       {
+        "text": "🔖 Apply later",
+        "callback_data": "jb:later:diba:ba:10012"
+       },
+       {
+        "text": "⏭ Skip",
+        "callback_data": "jb:skip:-:ba:10012"
+       },
+       {
+        "text": "🚫 Closed",
+        "callback_data": "jb:closed:-:ba:10012"
+       }
+      ]
+     ]
+    },
+    "message_thread_id": 965
+   }
   },
   {
    "step": "tick wg 44"
@@ -13505,6 +13577,7 @@
     "approved_at": null,
     "wide": 1,
     "was": "{\"status\":\"posted\",\"person\":\"diba\"}",
+    "scope": null,
     "abroad": 0
    },
    {
@@ -13533,6 +13606,7 @@
     "approved_at": null,
     "wide": 0,
     "was": "{\"status\":\"posted\",\"person\":\"arman\"}",
+    "scope": null,
     "abroad": 0
    },
    {
@@ -13561,6 +13635,7 @@
     "approved_at": null,
     "wide": 0,
     "was": "{\"status\":\"posted\",\"person\":\"diba\"}",
+    "scope": null,
     "abroad": 0
    },
    {
@@ -13589,6 +13664,7 @@
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -13617,6 +13693,7 @@
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -13645,6 +13722,7 @@
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -13673,6 +13751,7 @@
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -13701,6 +13780,7 @@
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -13729,6 +13809,7 @@
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -13757,6 +13838,7 @@
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -13785,6 +13867,7 @@
     "approved_at": null,
     "wide": 0,
     "was": "{\"status\":\"posted\",\"person\":\"both\"}",
+    "scope": null,
     "abroad": 0
    },
    {
@@ -13796,30 +13879,31 @@
     "place": "Berlin · home office possible",
     "url": "https://www.arbeitsagentur.de/jobsuche/jobdetail/10012",
     "remote": 1,
-    "kind": "student/intern",
-    "text": null,
-    "status": "skipped",
-    "why": "failed: OpenAI 401: {\"error\":{\"message\":\"Incorrect API key provided\"",
-    "person": null,
-    "facts": null,
-    "attempts": 3,
+    "kind": "werkstudent",
+    "text": "Aufgaben bei 10012: SQL, Python, Dashboards mit Tableau. Deutsch B2. 20 Std./Woche.\nDu arbeitest mit unserem Analytics-Team an Berichten für den Vertrieb und bereitest Kennzahlen für die Geschäftsführung auf.\nDu arbeitest mit unserem Analytics-Team an Berichten für den Vertrieb und bereitest Kennzahlen für die Geschäftsführung auf.\nDu arbeitest mit unserem Analytics-Team an Berichten für den Vertrieb und bereitest Kennzahlen für die Geschäftsführung auf.\nDu arbeitest mit unserem Analytics-Team an Berichten für den Vertrieb und bereitest Kennzahlen für die Geschäftsführung auf.\nDu arbeitest mit unserem Analytics-Team an Berichten für den Vertrieb und bereitest Kennzahlen für die Geschäftsführung auf.\nDu arbeitest mit unserem Analytics-Team an Berichten für den Vertrieb und bereitest Kennzahlen für die Geschäftsführung auf.\nDu arbeitest mit unserem Analytics-Team an Berichten für den Vertrieb und bereitest Kennzahlen für die Geschäftsführung auf.\nApply: https://apply.example/10012",
+    "status": "posted",
+    "why": null,
+    "person": "diba",
+    "facts": "{\"for\":\"diba\",\"reason\":\"\",\"kind\":\"werkstudent\",\"why\":\"Dashboards and SQL fit\",\"gaps\":[\"Tableau - mention Power BI\"],\"german\":\"B2\",\"hours\":\"20 h/week\",\"start\":\"asap\",\"deadline\":\"15.11.\",\"onsite\":\"\",\"lang\":\"de\",\"skills\":[\"SQL\",\"Python\",\"Tableau\"],\"seen\":993}",
+    "attempts": 0,
     "first_seen": 1794211980,
-    "posted_at": null,
+    "posted_at": 1794213780,
     "applied_at": null,
     "replied_at": null,
     "reminded": 0,
-    "msg_id": null,
+    "msg_id": 1180,
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    }
   ],
   "kv": [
    {
     "k": "ai_key_alerted",
-    "v": "1"
+    "v": "0"
    },
    {
     "k": "alert:casual_ba",
@@ -14168,7 +14252,7 @@
     "notes": "[\"Pickup only\"]",
     "rating_why": "Well kept and close",
     "item": "bike",
-    "msg_id": 1187,
+    "msg_id": 1188,
     "checked_at": null
    },
    {
@@ -14231,7 +14315,7 @@
     "notes": "[\"Pickup only\"]",
     "rating_why": "Well kept and close",
     "item": "bike",
-    "msg_id": 1195,
+    "msg_id": 1196,
     "checked_at": null
    },
    {
@@ -14273,7 +14357,7 @@
     "notes": "[\"Pickup only\"]",
     "rating_why": "Well kept and close",
     "item": "bike",
-    "msg_id": 1204,
+    "msg_id": 1205,
     "checked_at": null
    },
    {
@@ -14315,7 +14399,7 @@
     "notes": "[\"Pickup only\"]",
     "rating_why": "Well kept and close",
     "item": "bed",
-    "msg_id": 1199,
+    "msg_id": 1200,
     "checked_at": null
    },
    {
@@ -14336,7 +14420,7 @@
     "notes": "[\"Pickup only\"]",
     "rating_why": "Well kept and close",
     "item": "kommode",
-    "msg_id": 1200,
+    "msg_id": 1201,
     "checked_at": null
    },
    {
@@ -14399,7 +14483,7 @@
     "notes": "[\"Pickup only\"]",
     "rating_why": "Well kept and close",
     "item": "free",
-    "msg_id": 1198,
+    "msg_id": 1199,
     "checked_at": null
    },
    {
@@ -14441,7 +14525,7 @@
     "notes": "[\"Pickup only\"]",
     "rating_why": "Well kept and close",
     "item": "carpet",
-    "msg_id": 1197,
+    "msg_id": 1198,
     "checked_at": null
    },
    {
@@ -14483,7 +14567,7 @@
     "notes": "[\"Pickup only\"]",
     "rating_why": "Well kept and close",
     "item": "carpet",
-    "msg_id": 1202,
+    "msg_id": 1203,
     "checked_at": null
    },
    {
@@ -14504,7 +14588,7 @@
     "notes": "[\"Size not stated - ask\"]",
     "rating_why": "Cheap",
     "item": "carpet",
-    "msg_id": 1201,
+    "msg_id": 1202,
     "checked_at": null
    },
    {
@@ -14542,7 +14626,7 @@
     "attempts": 0,
     "first_seen": 1793088420,
     "posted_at": 1793088420,
-    "msg_id": 1189,
+    "msg_id": 1190,
     "checked_at": null
    },
    {
@@ -14557,7 +14641,7 @@
     "attempts": 0,
     "first_seen": 1793088420,
     "posted_at": 1793088420,
-    "msg_id": 1190,
+    "msg_id": 1191,
     "checked_at": null
    },
    {
@@ -14602,7 +14686,7 @@
     "attempts": 0,
     "first_seen": 1793088420,
     "posted_at": 1793088420,
-    "msg_id": 1191,
+    "msg_id": 1192,
     "checked_at": null
    }
   ],
@@ -14628,11 +14712,12 @@
     "applied_at": null,
     "replied_at": null,
     "reminded": 0,
-    "msg_id": 1196,
+    "msg_id": 1197,
     "checked_at": null,
     "approved_at": null,
     "wide": 1,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -14661,6 +14746,7 @@
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -14684,11 +14770,12 @@
     "applied_at": null,
     "replied_at": null,
     "reminded": 0,
-    "msg_id": 1183,
+    "msg_id": 1184,
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -14717,6 +14804,7 @@
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -14745,6 +14833,7 @@
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -14773,6 +14862,7 @@
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -14796,11 +14886,12 @@
     "applied_at": null,
     "replied_at": null,
     "reminded": 0,
-    "msg_id": 1184,
+    "msg_id": 1185,
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -14829,6 +14920,7 @@
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -14852,11 +14944,12 @@
     "applied_at": null,
     "replied_at": null,
     "reminded": 0,
-    "msg_id": 1185,
+    "msg_id": 1186,
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -14880,11 +14973,12 @@
     "applied_at": null,
     "replied_at": null,
     "reminded": 0,
-    "msg_id": 1192,
+    "msg_id": 1193,
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -14908,11 +15002,12 @@
     "applied_at": null,
     "replied_at": null,
     "reminded": 0,
-    "msg_id": 1193,
+    "msg_id": 1194,
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -14936,11 +15031,12 @@
     "applied_at": null,
     "replied_at": null,
     "reminded": 0,
-    "msg_id": 1194,
+    "msg_id": 1195,
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    }
   ],
@@ -15180,7 +15276,7 @@
     "notes": "[\"Pickup only\"]",
     "rating_why": "Well kept and close",
     "item": "bike",
-    "msg_id": 1215,
+    "msg_id": 1216,
     "checked_at": null
    },
    {
@@ -15243,7 +15339,7 @@
     "notes": "[\"Pickup only\"]",
     "rating_why": "Well kept and close",
     "item": "bike",
-    "msg_id": 1223,
+    "msg_id": 1224,
     "checked_at": null
    },
    {
@@ -15285,7 +15381,7 @@
     "notes": "[\"Pickup only\"]",
     "rating_why": "Well kept and close",
     "item": "bed",
-    "msg_id": 1227,
+    "msg_id": 1228,
     "checked_at": null
    },
    {
@@ -15306,7 +15402,7 @@
     "notes": "[\"Pickup only\"]",
     "rating_why": "Well kept and close",
     "item": "kommode",
-    "msg_id": 1228,
+    "msg_id": 1229,
     "checked_at": null
    },
    {
@@ -15369,7 +15465,7 @@
     "notes": "[\"Pickup only\"]",
     "rating_why": "Well kept and close",
     "item": "free",
-    "msg_id": 1226,
+    "msg_id": 1227,
     "checked_at": null
    },
    {
@@ -15411,7 +15507,7 @@
     "notes": "[\"Pickup only\"]",
     "rating_why": "Well kept and close",
     "item": "carpet",
-    "msg_id": 1225,
+    "msg_id": 1226,
     "checked_at": null
    },
    {
@@ -15453,7 +15549,7 @@
     "notes": "[\"Pickup only\"]",
     "rating_why": "Well kept and close",
     "item": "carpet",
-    "msg_id": 1230,
+    "msg_id": 1231,
     "checked_at": null
    },
    {
@@ -15474,7 +15570,7 @@
     "notes": "[\"Size not stated - ask\"]",
     "rating_why": "Cheap",
     "item": "carpet",
-    "msg_id": 1229,
+    "msg_id": 1230,
     "checked_at": null
    },
    {
@@ -15512,7 +15608,7 @@
     "attempts": 0,
     "first_seen": 1793088420,
     "posted_at": 1793088420,
-    "msg_id": 1217,
+    "msg_id": 1218,
     "checked_at": null
    },
    {
@@ -15527,7 +15623,7 @@
     "attempts": 0,
     "first_seen": 1793088420,
     "posted_at": 1793088420,
-    "msg_id": 1218,
+    "msg_id": 1219,
     "checked_at": null
    },
    {
@@ -15572,7 +15668,7 @@
     "attempts": 0,
     "first_seen": 1793088420,
     "posted_at": 1793088420,
-    "msg_id": 1219,
+    "msg_id": 1220,
     "checked_at": null
    }
   ],
@@ -15598,11 +15694,12 @@
     "applied_at": null,
     "replied_at": null,
     "reminded": 0,
-    "msg_id": 1224,
+    "msg_id": 1225,
     "checked_at": null,
     "approved_at": null,
     "wide": 1,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -15631,6 +15728,7 @@
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -15654,11 +15752,12 @@
     "applied_at": null,
     "replied_at": null,
     "reminded": 0,
-    "msg_id": 1211,
+    "msg_id": 1212,
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -15687,6 +15786,7 @@
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -15715,6 +15815,7 @@
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -15743,6 +15844,7 @@
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -15766,11 +15868,12 @@
     "applied_at": null,
     "replied_at": null,
     "reminded": 0,
-    "msg_id": 1212,
+    "msg_id": 1213,
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -15799,6 +15902,7 @@
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -15822,11 +15926,12 @@
     "applied_at": null,
     "replied_at": null,
     "reminded": 0,
-    "msg_id": 1213,
+    "msg_id": 1214,
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -15850,11 +15955,12 @@
     "applied_at": null,
     "replied_at": null,
     "reminded": 0,
-    "msg_id": 1220,
+    "msg_id": 1221,
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -15878,11 +15984,12 @@
     "applied_at": null,
     "replied_at": null,
     "reminded": 0,
-    "msg_id": 1221,
+    "msg_id": 1222,
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    },
    {
@@ -15906,11 +16013,12 @@
     "applied_at": null,
     "replied_at": null,
     "reminded": 0,
-    "msg_id": 1222,
+    "msg_id": 1223,
     "checked_at": null,
     "approved_at": null,
     "wide": 0,
     "was": null,
+    "scope": null,
     "abroad": 0
    }
   ],

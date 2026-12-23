@@ -30,7 +30,8 @@ import { esc, inTopic, type Button, type Telegram } from "./telegram.ts";
 import { introduce, topicOf } from "./topics.ts";
 import { noteError, noteOk } from "./watch.ts";
 
-export const CASUAL_CRON = "7,17,27,37,47,57 * * * *";
+// (and :09, :19, … on the same trigger: the flats - index.ts tells them apart by the minute)
+export const CASUAL_CRON = "7,9,17,19,27,29,37,39,47,49,57,59 * * * *";
 const SEARCH_EVERY = 30 * 60;
 const KA_EVERY = 60 * 60;
 const KA_MAX_AGE_DAYS = 14;              // a job ad a week or two old is often still open

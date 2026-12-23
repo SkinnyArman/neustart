@@ -3,8 +3,9 @@
 The bot, running on Cloudflare's free plan. No card, no VM, no
 always-on process to babysit.
 
-Four modules, each on its own cron trigger: rooms (even minutes), finds
-(:05, :15, …), jobs (:03, :13, …) and casual jobs (:07, :17, …). Each tick does
+Each module has its own minutes: rooms (even ones), finds (:05, :15, …), jobs
+(:03, :13, …), casual jobs (:07, :17, …), flats (:09, :19, …, on the casual
+jobs' trigger) and events (:01, :11, …). Each tick does
 **one** small thing, such as refreshing one listing or rating two ads, so no
 invocation comes near the free plan's 10 ms CPU limit.
 
@@ -76,7 +77,7 @@ separate: it's what cover letters are written from.
 
 Owner commands: `/status`, `/review`, `/scan`, `/more`, `/filters`,
 `/settings`, `/pause`, `/resume`, `/stats`, `/retry`. Open to everyone in
-the group: `/finds`, `/jobs`, `/cv`, `/skills`, `/jobreport`.
+the group: `/finds`, `/jobs`, `/cv`, `/skills`, `/jobreport`, `/flats`.
 
 **Forum topics.** In a group with topics, each kind of post goes to its own
 one. The bot creates them the first time it posts there, if it's an admin who
@@ -109,7 +110,8 @@ open in `/status`, `/jobs` and `/finds`. LinkedIn jobs aren't looked up
 (Cloudflare can't reach LinkedIn); jobs someone applied to are left alone. A rejected key
 (or no credit) also sends the group one alert - unlike a rate limit, it never
 fixes itself. Meanwhile bikes are only posted unrated when their title
-clearly names a bike, and rooms that failed can be re-drafted with `/retry`.
+clearly names a bike, new jobs wait until the key works, and rooms that
+failed can be re-drafted with `/retry`.
 
 **Bot checks are handled quietly.** When wg-gesucht or Kleinanzeigen refuses a
 request, that site (and only that site) waits and retries by itself, longer
@@ -273,6 +275,19 @@ its id). To re-post the cards nobody has pressed yet (say, after a layout
 change), set kv `jobs_repost` to `1`; `recheck` also runs them through the
 rules and the AI again (after a rule change). The next jobs tick does it once.
 
+**Someone searched on their own.** As soon as a person has `cities`, `near`,
+`remote`, `student_permit`, `situation` or `topic` set on them, their search
+is separate: their searches run in their cities, the matcher sees only them
+and their rules, and a job that also fits the others is kept for both
+(their rows' ids end in `@<id>`, column `scope`). What they don't set comes
+from the `jobs:` section - so someone who isn't on the shared student permit
+needs `student_permit: false`. Their cards go to a topic of their own,
+"💼 Jobs · <name>" (`topic: shared` keeps them in the Jobs topic, a number
+names one you made). There, `/jobs`, `/waitinglist`, `/tracker`, `/german`,
+`/skills`, `/nudge` and job links are about them; elsewhere, add their id
+(`/jobs sam`). The people without any of these are searched together, as
+before. Towns inside a city's `radius_km` count as that city.
+
 The "/" menu is sent to Telegram by the jobs tick whenever the command list
 in `src/index.ts` changes (or a module is switched on or off): the shared
 commands for the group, all of them for the owner.
@@ -324,7 +339,7 @@ run it.
 
 Each run searches LinkedIn's public guest pages - no login, no cookies, no
 account involved - with each active person's searches (a few terms per
-query) in the config's cities, for jobs posted since the last run (at
+query) in the config's cities (or their own), for jobs posted since the last run (at
 least a day, at most a week back). After each search the new jobs go
 straight to the Worker (`POST /ingest/jobs`, with the `INGEST_SECRET`
 header), which matches them on title, company and place and posts them like
@@ -386,6 +401,44 @@ Not used, and why: Erasmus Intern (erasmusintern.org) answers programs with
 a bot check; EURES has no official public API (only its website's own
 search, which third-party scrapers copy).
 
+### Flats
+
+`src/flats.ts` looks for whole flats to rent, for each search in the config's
+`flats:` (one, or a list), and posts them to a topic per search. On as soon
+as there is such a section. Sources (`src/flatsites.ts`): Kleinanzeigen,
+WG-Gesucht and ohne-makler.net (private landlords, no agent's fee). One
+results page a tick, in turn; then up to three ads that fit are opened,
+checked again on the full text and posted, best rent per m² first.
+
+Left out by rules, without AI: over `max_rent` (warm), under `min_size` or
+`min_rooms`, further than `radius_km`, and what isn't a normal flat - WG
+rooms, sublets under a year, swaps, WBS flats, senior or student housing
+(`allow:` lets a kind through). When an ad gives only the cold rent, the
+warm one is estimated at 3 €/m² more, marked "estimated", and gets 10%
+leeway. The same flat on two sites (same size and rent) is posted once.
+
+Each card compares the cold rent per m² with the usual one: the median of
+the flats seen within the distance in the last 90 days, once there are ten
+(or `typical_m2`). 12% under is "💚 Cheap for its size", 15% over "💸 Pricey",
+from `spacious` m² on "📐 Spacious". It warns about what scam ads have in
+common (owner abroad, keys by post, money before a viewing, half the usual
+rent).
+
+Buttons: ⭐ Save, 📨 I wrote to them, ⏭ Skip, and with `about:` set
+✍️ Message, a first message to the landlord to copy (nothing is ever sent to
+one). Posted flats are looked up again every two days; a taken-down one says
+so on its card.
+
+`/flats` (anyone in the group): the limits, what was left out this week and
+why, and buttons to change them; `/flats rent 950`, `size 60`, `rooms 2`,
+`km 15`, `on`, `off`, `now`, `saved`, with the search's id first if there
+are several (`/flats sam rent 950`). Changes are kept in D1 and win over the
+config, and flats left out before that now fit are posted. A site that
+refuses is left alone for an hour, doubling to six.
+
+Not used, and why: ImmoScout24 and immowelt put a bot check in front of
+their ads. Both send their own e-mail alerts; use those next to the bot.
+
 ### Casual jobs
 
 `src/casual.ts` posts casual jobs within `casual_jobs.radius_km` of the city
@@ -422,7 +475,8 @@ Offline tests (Node 22.6+): `finds.test.mjs` (finds, cron dispatch,
 commands, permissions), `jobs.test.mjs` (search, rules, matching, cards, the
 tracker, /cv, the "/" menu), `casual.test.mjs`, and `config.test.mjs` (the
 config, and a bot for another city: other people, other sizes, modules
-switched off, topics it creates, `npm run config` and `setup`). They use
+switched off, topics it creates, `npm run config` and `setup`),
+`areas.test.mjs` (people searched on their own) and `flats.test.mjs`. They use
 synthetic Kleinanzeigen and Jobbörse answers, an in-memory D1 and recorded
 OpenAI and Telegram calls. Nothing touches the network.
 
@@ -454,8 +508,8 @@ Fire a scan by hand:
 
 ## Costs
 
-Free plan: 100k requests/day, 5 cron triggers, D1 included. This uses 4
-triggers, roughly 1,150 cron invocations a day, plus a handful of webhook
+Free plan: 100k requests/day, 5 cron triggers, D1 included. This uses all
+5 triggers, roughly 1,450 cron invocations a day, plus a handful of webhook
 calls. The only cost is OpenAI: the finds ratings and job matching on the
 cheap model, and the room drafts and cover letters (only on tap) on the
 better one.

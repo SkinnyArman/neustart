@@ -117,7 +117,7 @@ console.log("\n1. a whole setup, from a fresh bot");
     assert.match(last(c).text, /Saved/);
     assert.deepEqual(cfg.problems, []);
     assert.equal(cfg.city, "Leipzig"); assert.deepEqual(cfg.ka, { slug: "leipzig", id: "4233" });
-    assert.deepEqual(cfg.modules, { rooms: true, finds: true, jobs: true, casual_jobs: true, events: true });
+    assert.deepEqual(cfg.modules, { rooms: true, finds: true, jobs: true, casual_jobs: true, events: true, flats: false });
     assert.equal(cfg.rooms.about.pronouns, "she/her"); assert.equal(cfg.rooms.filters.skip_female_only, false);
     assert.deepEqual(cfg.rooms.searches.map((x) => x.url), ["https://www.kleinanzeigen.de/s-auf-zeit-wg/leipzig/anzeige:angebote/c199l4233", "https://www.wg-gesucht.de/wg-zimmer-in-Leipzig.77.0.1.0.html"]);
     assert.equal(cfg.finds.radius_km, 20); assert.equal(cfg.finds.items.washer.on, true); assert.equal(cfg.finds.items.bike.on, false);

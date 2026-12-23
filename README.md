@@ -17,13 +17,19 @@ Fork it, fill in one config file, run one command.
 | 🎁 **Free stuff** | Giveaways worth picking up for a new room. | Kleinanzeigen, "Zu verschenken" | Screens vague titles, rates the rest |
 | 💼 **Jobs** | Jobs for each person in the config, from their own searches, in the cities you list or remote. Each card says who it fits, why, the gaps, the German level, the hours and the deadline. Buttons track each application from Applied to Offer; cover letters on tap. On a student permit: Werkstudent jobs first, no full-time. | Jobbörse (Arbeitsagentur), Arbeitnow | Matching; cover letters on tap |
 | 🧺 **Casual jobs** | Minijobs (Aushilfe, Verkauf, Reinigung…) with the pay, the hours and the description. | Jobbörse, Minijob filter | None |
+| 🏡 **Flats** | Whole flats to rent, for one search or several (each its own topic): under your warm rent, over your size. Each card compares its rent per m² with the usual one there, says when a flat is cheap for its size or spacious, and warns about scam signs. Off until the config has a `flats:` section. | Kleinanzeigen, WG-Gesucht, ohne-makler.net | Only for the message to the landlord, on tap |
+
+Several people can share one bot. Give someone in `jobs.people` cities or
+rules of their own (another town, no student permit) and they're searched
+separately, with their own topic, board, waiting list and tracker.
 
 Switch off what you don't need. Nothing is ever sent to a landlord or an
 employer: the bot drafts, you send.
 
 Everyone in the group can use `/jobs` (job board and where each application
 stands), `/cv`, `/jobreport`, `/skills`, `/finds` (price caps, pause, check
-now) and `/casual` (which town, how far around it). The room search's commands (`/status`, `/review`, `/scan`, `/pause`, …)
+now), `/flats` (rent, size, rooms, distance, saved flats) and `/casual`
+(which town, how far around it). The room search's commands (`/status`, `/review`, `/scan`, `/pause`, …)
 are for the owner. Type `/` in the chat to see them.
 
 ## Set it up
@@ -63,8 +69,9 @@ hunting, mostly with buttons, and sets itself up.
 - **One Cloudflare Worker** in TypeScript on the free plan, with no server
   to run. Telegram reaches it through a webhook. D1 (Cloudflare's SQLite)
   holds the state and the config.
-- **Four cron triggers, one per module.** A failure in one never stops
-  another, and each has its own CPU budget.
+- **Five cron triggers, one per module** (flats and casual jobs share one, at
+  different minutes). A failure in one never stops another, and each has its
+  own CPU budget.
 - **Each tick does one small thing,** such as refreshing one search or
   rating two ads, so every run stays under the free plan's 10 ms CPU limit.
   Pages are parsed with regexes rather than a DOM parser for the same reason.
@@ -93,6 +100,8 @@ hunting, mostly with buttons, and sets itself up.
     cf/src/findai.ts        rating the finds
     cf/src/jobs.ts          jobs: search, matching, cards, tracker, cover letters, reports
     cf/src/casual.ts        Minijobs
+    cf/src/flats.ts         flats: rules, cards, settings, the message to the landlord
+    cf/src/flatsites.ts     reading the flat sites
     cf/src/telegram.ts      the Telegram API calls it uses
     cf/scripts/             npm run setup and npm run config
     cf/test/                offline tests, and the golden run

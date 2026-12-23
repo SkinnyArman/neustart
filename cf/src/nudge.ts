@@ -16,7 +16,7 @@ import type { Config } from "./config.ts";
 import type { Store } from "./store.ts";
 import { esc, inTopic, type Button, type Telegram } from "./telegram.ts";
 import { topicOf } from "./topics.ts";
-import { isCareer, type JobRow } from "./jobs.ts";
+import { isCareer, peopleOf, scopeOf, topicKey, type JobRow } from "./jobs.ts";
 
 // when: R after a rejection · M a Monday · P a pile on the waiting list ·
 // S a quiet stretch · F a joke of our own · X cheeky. Every line can go any day.
@@ -169,7 +169,7 @@ export async function nudgeOne(db: D1Database, store: Store, tg: Telegram, cfg: 
   const stamp = berlin(Date.now()), today = stamp.slice(0, 10);
   if (!now && (stamp.slice(11, 16) < n.at || (await kvOr(store, dayKey(n.person), "nudge_day", first)) === today)) return "";
   const j = cfg.jobs;
-  const mine = (r: JobRow) => (r.person ?? "").split(",").includes(n.person) || r.person === "both" || r.person === "all";
+  const mine = (r: JobRow) => peopleOf(j, r.person).includes(n.person);
   const { results } = await db.prepare(
     "SELECT * FROM jobs WHERE status IN ('posted','approved','applied','already','interview','rejected','offer','declined','accepted')").all<JobRow>();
   const rows = (results ?? []).filter(mine);
@@ -195,7 +195,7 @@ export async function nudgeOne(db: D1Database, store: Store, tg: Telegram, cfg: 
   };
   const used: string[] = JSON.parse((await kvOr(store, usedKey(n.person), "nudge_used", first)) ?? "[]");
   const line = pickLine(ctx, used);
-  await tg.send(nudgeText(line, n.mention, { fresh, later }), inTopic(await topicOf(cfg, store, tg, "jobs")));
+  await tg.send(nudgeText(line, n.mention, { fresh, later }), inTopic(await topicOf(cfg, store, tg, topicKey(j, scopeOf(j, n.person)))));
   // sent lines stay out until every line has had its turn; then a new round
   // (without the one just sent, so it can't come twice in a row)
   const ids = new Set(LINES.map((l) => l.id));
@@ -205,9 +205,9 @@ export async function nudgeOne(db: D1Database, store: Store, tg: Telegram, cfg: 
 }
 
 // ---------------------------------------------------------------- /nudge
-/** /nudge: each person's nudge, with buttons. */
-export async function nudgeCard(store: Store, cfg: Config): Promise<[string, Button[][]]> {
-  const ns = await nudgesOf(store, cfg);
+/** /nudge: each person's nudge, with buttons (scope: only the person searched on their own). */
+export async function nudgeCard(store: Store, cfg: Config, scope = ""): Promise<[string, Button[][]]> {
+  const ns = (await nudgesOf(store, cfg)).filter((n) => scopeOf(cfg.jobs, n.person) === scope);
   const p = (id: string) => cfg.jobs.people.find((x) => x.id === id)!;
   const lines = ns.map((n) => `${p(n.person).icon} <b>${esc(p(n.person).name)}</b>: ` + (n.on ? `on · ${n.at} · ${esc(n.mention)}`
     : n.mention ? `off (${esc(n.mention)})` : `off · no one to mention yet: /nudge ${n.person} @username`));

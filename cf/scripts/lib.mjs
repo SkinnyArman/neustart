@@ -37,9 +37,14 @@ export function summary(c) {
   if (c.modules.finds) L.push(`Finds:     Kleinanzeigen ${c.ka.slug}/l${c.ka.id}, ${c.finds.radius_km} km`);
   if (c.modules.jobs) {
     L.push(`Jobs:      ${c.jobs.people.map((p) => `${p.name}${p.active ? "" : " (paused)"} - ${p.searches.length} searches`).join("; ")}`);
-    L.push(`           in ${c.jobs.cities.map((x) => `${x.name} (${x.radius_km} km)`).join(", ")}${c.jobs.remote ? ", remote" : ""}` +
-      (c.jobs.student_permit ? "; student permit: no full-time jobs" : ""));
+    const area = (a) => `in ${a.cities.map((x) => `${x.name} (${x.radius_km} km)`).join(", ")}${a.remote ? ", remote" : ""}` +
+      (a.student_permit ? "; student permit: no full-time jobs" : "");
+    if (c.jobs.people.some((p) => !p.area)) L.push(`           ${area(c.jobs)}`);
+    for (const p of c.jobs.people.filter((p) => p.area)) L.push(`           ${p.name} on their own: ${area(p.area)}${p.own_topic ? "; own topic" : ""}`);
   }
+  if (c.modules.flats) for (const h of c.flats)
+    L.push(`Flats:     ${h.name}${h.active ? "" : " (paused)"} - ${h.city}, ${h.radius_km} km, up to ${h.max_rent} € warm, from ${h.min_size} m²; ` +
+      [h.ka ? "Kleinanzeigen" : "", h.wg_gesucht ? "WG-Gesucht" : "", h.ohne_makler ? "ohne-makler" : ""].filter(Boolean).join(", "));
   if (c.modules.casual_jobs) L.push(`Minijobs:  ${c.casual_jobs.only_city ? `${c.city} itself` : `${c.city}, ${c.casual_jobs.radius_km} km`}`);
   if (c.modules.rooms) L.push(`Rooms:     ${c.rooms.searches.length} searches for ${c.rooms.about.name}`);
   if (c.modules.events) L.push(`Events:    ${[c.events.culture ? `cultural (≤ ${c.events.max_price} €)` : "", c.events.career ? "career" : "", c.events.sport ? `sport (≤ ${c.events.max_price} €)` : ""].filter(Boolean).join(" and ")}; from ${c.events.sources.join(", ")}`);
@@ -60,6 +65,17 @@ export async function lookupKa(city) {
   if (towns.length !== 1)
     throw new Error(towns.length ? `more than one ${city}: ${towns.map((t) => t.name).join("; ")}` : `no town called ${city}`);
   return towns[0].code;
+}
+
+/** The same for flat searches in other cities that don't give their code. */
+export async function lookupFlats(raw, say) {
+  if (raw.modules?.flats === false) return;
+  for (const h of [raw.flats ?? []].flat()) {
+    const at = h && String(h.city ?? raw.city ?? "");
+    if (!at || h.kleinanzeigen !== undefined || (at === String(raw.city) && raw.kleinanzeigen)) continue;
+    try { h.kleinanzeigen = await lookupKa(at); say(`Kleinanzeigen: ${at} is ${h.kleinanzeigen}`); }
+    catch (e) { say(`Couldn't look up ${at} on Kleinanzeigen (${e.message}) - set kleinanzeigen: in that flat search.`); }
+  }
 }
 
 /** One kv row as SQL, for wrangler d1 execute --file. */

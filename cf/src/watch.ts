@@ -13,18 +13,20 @@ import { blockSecondsLeft, pauseState } from "./settings.ts";
 import type { Store } from "./store.ts";
 import { esc, type Telegram } from "./telegram.ts";
 
-export type Source = "rooms_wg" | "rooms_ka" | "finds" | "jobs_ba" | "jobs_arbeitnow" | "jobs_wsj" | "jobs_xing" | "jobs_adzuna" | "casual_ba" | "casual_ka" | "events_culture" | "events_career" | "events_sport";
+export type Source = "rooms_wg" | "rooms_ka" | "finds" | "jobs_ba" | "jobs_arbeitnow" | "jobs_wsj" | "jobs_xing" | "jobs_adzuna" | "casual_ba" | "casual_ka" | "events_culture" | "events_career" | "events_sport" | "flats_ka" | "flats_wg" | "flats_om";
 
 const NAME: Record<Source, string> = {
   rooms_wg: "WG-Gesucht (rooms)", rooms_ka: "Kleinanzeigen (rooms)", finds: "Kleinanzeigen (finds)",
   jobs_ba: "Jobbörse (jobs)", jobs_arbeitnow: "Arbeitnow (jobs)", jobs_wsj: "workingstudentjobs.de (jobs)", jobs_xing: "XING (jobs)", jobs_adzuna: "Adzuna (internships abroad)", casual_ba: "Jobbörse (casual jobs)",
   casual_ka: "Kleinanzeigen (casual jobs)", events_culture: "Cultural events", events_career: "Career events", events_sport: "Sport events",
+  flats_ka: "Kleinanzeigen (flats)", flats_wg: "WG-Gesucht (flats)", flats_om: "ohne-makler.net (flats)",
 };
 const STALE_HOURS = 12;
 // empty pages in a row that mean something's wrong; 0: empty is normal there
 // (a niche keyword search on the Jobbörse often finds nothing)
 const EMPTY_LIMIT: Record<Source, number> = {
   rooms_wg: 12, rooms_ka: 8, finds: 8, jobs_ba: 0, jobs_arbeitnow: 3, jobs_wsj: 0, jobs_xing: 6, jobs_adzuna: 0, casual_ba: 12, casual_ka: 6, events_culture: 4, events_career: 0, events_sport: 0,
+  flats_ka: 8, flats_wg: 8, flats_om: 0,
 };
 const CHECK_EVERY = 3600;
 
@@ -68,7 +70,8 @@ async function watched(cfg: Config, store: Store): Promise<{ s: Source; skip: bo
     const off = (await store.kvGet("jobs_on")) === "0";
     out.push({ s: "jobs_ba", skip: off });
     if (cfg.jobs.arbeitnow) out.push({ s: "jobs_arbeitnow", skip: off });
-    if (cfg.jobs.workingstudentjobs) out.push({ s: "jobs_wsj", skip: off });
+    const wsj = cfg.jobs.people.some((p) => (p.area ? p.area.workingstudentjobs : cfg.jobs.workingstudentjobs));
+    if (wsj) out.push({ s: "jobs_wsj", skip: off });
     if (cfg.jobs.xing) out.push({ s: "jobs_xing", skip: off });
   }
   if (cfg.modules.casual_jobs) {
@@ -82,6 +85,15 @@ async function watched(cfg: Config, store: Store): Promise<{ s: Source; skip: bo
     if (cfg.events.culture) out.push({ s: "events_culture", skip: (await store.kvGet("events_culture_on")) === "0" });
     if (cfg.events.career) out.push({ s: "events_career", skip: (await store.kvGet("events_career_on")) === "0" });
     if (cfg.events.sport) out.push({ s: "events_sport", skip: (await store.kvGet("events_sport_on")) === "0" });
+  }
+  if (cfg.modules.flats) {
+    const on: typeof cfg.flats = [];
+    for (const h of cfg.flats) if (JSON.parse((await store.kvGet(`flats_set:${h.id}`)) ?? "{}").active ?? h.active) on.push(h);
+    // nobody searching there right now: nothing to expect from it
+    const used = (all: boolean, some: boolean, s: Source, blocked = false) => { if (all) out.push({ s, skip: !some || blocked }); };
+    used(cfg.flats.some((h) => h.ka), on.some((h) => h.ka), "flats_ka", kaBlocked);
+    used(cfg.flats.some((h) => h.wg_gesucht), on.some((h) => h.wg_gesucht), "flats_wg", (await blockSecondsLeft(store, "wg")) > 0);
+    used(cfg.flats.some((h) => h.ohne_makler), on.some((h) => h.ohne_makler), "flats_om");
   }
   return out;
 }

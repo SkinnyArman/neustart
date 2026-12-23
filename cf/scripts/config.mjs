@@ -7,7 +7,7 @@
 //   --offline                      don't look up the Kleinanzeigen code
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { CF, CONFIG_FILE, check, dbName, kvSql, lookupKa, readConfigFile, summary, wrangler } from "./lib.mjs";
+import { CF, CONFIG_FILE, check, dbName, kvSql, lookupFlats, lookupKa, readConfigFile, summary, wrangler } from "./lib.mjs";
 
 const args = process.argv.slice(2);
 const file = args.find((a) => !a.startsWith("--")) ?? CONFIG_FILE;
@@ -29,6 +29,8 @@ if (!raw.kleinanzeigen && raw.city && raw.modules?.finds !== false && !args.incl
     console.error(`Couldn't look up ${raw.city} on Kleinanzeigen (${e.message}) - set kleinanzeigen: in ${file}.\n`);
   }
 }
+// a flat search in a city without its Kleinanzeigen code: looked up the same way
+if (!args.includes("--offline")) await lookupFlats(raw, (m) => console.log(`${m}\n`));
 const c = await check(raw);
 console.log(summary(c));
 if (c.problems.length) {

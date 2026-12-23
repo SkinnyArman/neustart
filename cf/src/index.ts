@@ -1,5 +1,5 @@
 import {
-  Blocked, get, parseListing, parseAdText, parseSeeking, flatmates,
+  Blocked, Gone, get, parseListing, parseAdText, parseSeeking, flatmates,
   type Ad, type CookieJar,
 } from "./scraper.ts";
 import {
@@ -23,7 +23,8 @@ import { setupActive, setupAnswer, setupButton, setupCommand } from "./wizard.ts
 import { CASUAL_CRON, casualLine, casualSettings, casualStep, setCasual } from "./casual.ts";
 import { EVENTS_CRON, eventsCard, eventsLine, eventsStep, setEvents } from "./events.ts";
 import { nudgeCard, setNudge } from "./nudge.ts";
-import { JOBS_CRON, jobLink, pastePart, personOfUser, germanCard, ingestJobs, cvCommand, jobButton, jobsBoard, jobsLine, jobsStep, sendTracker, sendTrackerCsv, sendWaitingList, setGerman, skillsCommand, weeklyReport } from "./jobs.ts";
+import { FLATS_MINUTE, flatsButton, flatsCommand, flatsLine, flatsStep } from "./flats.ts";
+import { JOBS_CRON, jobLink, pastePart, personOfUser, scopeOf, scopeOfMessage, germanCard, ingestJobs, cvCommand, jobButton, jobsBoard, jobsLine, jobsStep, sendTracker, sendTrackerCsv, sendWaitingList, setGerman, skillsCommand, weeklyReport } from "./jobs.ts";
 import {
   FINDS_CRON, findsKeyboard, findsLine, findsStatus, findsStep, loadFindSettings,
   parseItem, setFindKm, setFindSetting, setItemOn, ITEMS, type ItemKey,
@@ -176,7 +177,14 @@ async function draftOne(
   env: Env, tg: Telegram, store: Store, cfg: Config, row: AdRow, s: Settings,
 ): Promise<string> {
   const src = sourceOfId(row.ad_id);
-  const html = await get(row.url, cookieJar(store, src));
+  let html: string;
+  try { html = await get(row.url, cookieJar(store, src)); }
+  catch (e) {
+    // taken down since it was listed: this one ad is over, the site isn't blocking anything
+    if (!(e instanceof Gone)) throw e;
+    await store.setStatus(row.ad_id, "filtered");
+    return `${row.ad_id}: taken down already, skipped`;
+  }
   await clearOutage(store, src);
 
   let text: string;
@@ -253,6 +261,7 @@ export async function statusReport(env: Env, store: Store, cfg: Config): Promise
     ...(on.jobs ? [await jobsLine(store, env.DB)] : []),
     ...(on.casual_jobs ? [await casualLine(store, env.DB)] : []),
     ...(on.events ? [await eventsLine(store, env.DB, cfg)] : []),
+    ...(on.flats ? [await flatsLine(store, env.DB)] : []),
     ...cfg.problems.map((p) => `⚠️ config: ${p}`),
     ...(await problems(cfg, store)).map((p) => `⚠️ ${p}`),
   ];
@@ -464,40 +473,50 @@ async function handleUpdate(update: any, env: Env, tg: Telegram, wait?: (p: Prom
   if ((jobCmd || jobBtn) && (isOwner || inGroup)) {
     if (jobBtn) return jobButton(env, store, tg, update.callback_query);
     const [, ...a] = text.trim().split(/\s+/);
-    if (/^cv$/i.test(jobCmd![1])) return cvCommand(store, tg, update.message, a, sameTopic(update.message));
+    // whose: someone searched on their own, in their own topic or asking elsewhere ("" = the others together)
+    const mine = cfg?.modules.jobs ? await scopeOfMessage(cfg, store, update.message) : "";
+    // a name after the command says whose: /jobs sam, /tracker sam
+    const named = cfg?.jobs.people.find((p) => p.id === (a[0] ?? "").toLowerCase())?.id ?? null;
+    const whose = named ?? (mine || null);
+    if (/^cv$/i.test(jobCmd![1])) return cvCommand(store, tg, update.message, a, sameTopic(update.message), mine);
     if (/^nudge$/i.test(jobCmd![1])) {
       const cfg = await loadConfig(store);
       if (!cfg?.modules.jobs) { await tg.send(cfg ? "💼 Jobs are switched off in the config." : NO_CONFIG, sameTopic(update.message), chatId); return; }
       // one person: /nudge 9:30 works without the name
-      const solo = cfg.jobs.people.length === 1 && a.length === 1 && !cfg.jobs.people.some((p) => p.id === a[0].toLowerCase());
-      if (a.length) await tg.send(await setNudge(env.DB, store, tg, cfg, solo ? cfg.jobs.people[0].id : a[0], solo ? a[0] : a.slice(1).join(" ")), sameTopic(update.message), chatId);
-      if (!/^now$/i.test(a.at(-1) ?? "")) { const [t, kb] = await nudgeCard(store, cfg); await tg.send(t, { ...sameTopic(update.message), ...(kb.length ? tg.keyboard(kb) : {}) }, chatId); }
+      const one = mine || (cfg.jobs.people.length === 1 ? cfg.jobs.people[0].id : "");
+      const solo = !!one && a.length === 1 && !cfg.jobs.people.some((p) => p.id === a[0].toLowerCase());
+      if (a.length) await tg.send(await setNudge(env.DB, store, tg, cfg, solo ? one : a[0], solo ? a[0] : a.slice(1).join(" ")), sameTopic(update.message), chatId);
+      if (!/^now$/i.test(a.at(-1) ?? "")) { const [t, kb] = await nudgeCard(store, cfg, named ? scopeOf(cfg.jobs, named) : mine); await tg.send(t, { ...sameTopic(update.message), ...(kb.length ? tg.keyboard(kb) : {}) }, chatId); }
       return;
     }
     if (/^german$/i.test(jobCmd![1])) {
       const cfg = await loadConfig(store);
       if (!cfg?.modules.jobs) { await tg.send(cfg ? "💼 Jobs are switched off in the config." : NO_CONFIG, sameTopic(update.message), chatId); return; }
-      const solo = cfg.jobs.people.length === 1 && a.length === 1;      // one person: /german b2
-      if (a.length) await tg.send(await setGerman(store, cfg, solo ? cfg.jobs.people[0].id : a[0], solo ? a[0] : a[1] ?? ""), sameTopic(update.message), chatId);
-      const [t, kb] = await germanCard(store, cfg);
+      const one = mine || (cfg.jobs.people.length === 1 ? cfg.jobs.people[0].id : "");
+      const solo = !!one && a.length === 1 && !named;      // one person: /german b2
+      if (a.length && !(named && a.length === 1)) await tg.send(await setGerman(store, cfg, solo ? one : a[0], solo ? a[0] : a[1] ?? ""), sameTopic(update.message), chatId);
+      const [t, kb] = await germanCard(store, cfg, named ? scopeOf(cfg.jobs, named) : mine);
       await tg.send(t, { ...sameTopic(update.message), ...tg.keyboard(kb) }, chatId);
       return;
     }
     if (/^(tracker|waiting[-_]?list|waitlist)$/i.test(jobCmd![1])) {
       const cfg = await loadConfig(store);
       if (!cfg?.modules.jobs) { await tg.send(cfg ? "💼 Jobs are switched off in the config." : NO_CONFIG, sameTopic(update.message), chatId); return; }
-      if (/tracker/i.test(jobCmd![1]) && /^(csv|excel|xlsx)$/i.test(a[0] ?? "")) await sendTrackerCsv(env.DB, store, tg, cfg);
-      else if (/tracker/i.test(jobCmd![1])) await sendTracker(env.DB, store, tg, cfg);
+      if (/tracker/i.test(jobCmd![1]) && a.some((x) => /^(csv|excel|xlsx)$/i.test(x))) await sendTrackerCsv(env.DB, store, tg, cfg, scopeOf(cfg.jobs, whose));
+      else if (/tracker/i.test(jobCmd![1])) await sendTracker(env.DB, store, tg, cfg, whose);
       // whoever asks gets their own list (when the config knows their Telegram account), with a button for everyone's
-      else await sendWaitingList(env.DB, store, tg, cfg, 0, undefined, personOfUser(cfg.jobs, update.message?.from));
+      else {
+        const me = personOfUser(cfg.jobs, update.message?.from);
+        await sendWaitingList(env.DB, store, tg, cfg, 0, undefined, whose ?? (scopeOf(cfg.jobs, me) ? null : me));
+      }
       return;
     }
     if (/^jobs$/i.test(jobCmd![1])) {
-      const [t, kb] = await jobsBoard(env.DB, store);
+      const [t, kb] = await jobsBoard(env.DB, store, whose);
       await tg.send(t, { ...sameTopic(update.message), ...(kb.length ? tg.keyboard(kb) : {}) }, String(update.message.chat.id));
       return;
     }
-    const body = /skills/i.test(jobCmd![1]) ? await skillsCommand(store, a) : await weeklyReport(env.DB, store);
+    const body = /skills/i.test(jobCmd![1]) ? await skillsCommand(store, a, mine) : await weeklyReport(env.DB, store, cfg ? scopeOf(cfg.jobs, whose) : "");
     await tg.send(body, sameTopic(update.message), String(update.message.chat.id));
     return;
   }
@@ -510,6 +529,11 @@ async function handleUpdate(update: any, env: Env, tg: Telegram, wait?: (p: Prom
   const eventsCmd = /^\/events(@\w+)?(\s|$)/i.test(text.trim());
   const eventsBtn = String(update.callback_query?.data ?? "").startsWith("ev:");
   if ((eventsCmd || eventsBtn) && (isOwner || inGroup)) return handleEvents(update, tg, store, cfg);
+
+  // the flat searches: open to the group too, whoever they're for
+  const flatsCmd = /^\/flats?(@\w+)?(\s|$)/i.test(text.trim());
+  if (String(update.callback_query?.data ?? "").startsWith("fl:") && (isOwner || inGroup)) return flatsButton(env, store, tg, cfg, update.callback_query);
+  if (flatsCmd && (isOwner || inGroup)) return flatsCommand(env, store, tg, cfg, update.message, sameTopic(update.message));
 
   const name = (cfg?.rooms.about as any)?.name ?? "its owner";
   if (!isOwner) {
@@ -940,6 +964,7 @@ function commandMenus(cfg: Config) {
     ...(on.finds ? [{ command: "finds", description: "Bike, bed, Kommode, carpet & free stuff alerts" }] : []),
     ...(on.casual_jobs ? [{ command: "casual", description: "Minijobs: which town, how far around it" }] : []),
     ...(on.events ? [{ command: "events", description: "Events: budget, pause" }] : []),
+    ...(on.flats ? [{ command: "flats", description: "Flat search: rent, size, how far, saved ones" }] : []),
   ];
   const owner = [
     { command: "status", description: "Is it running" },
@@ -972,7 +997,8 @@ function helpLines(cfg: Config) {
   const jobs = on.jobs ? commandMenus(cfg).owner.filter((c) => JOB_COMMANDS.includes(c.command))
     .map((c) => `/${c.command} — ${c.description.charAt(0).toLowerCase()}${c.description.slice(1)}`).join("\n") : "";
   const casual = [on.casual_jobs ? "/casual — Minijobs: which town, how far around it (anyone in the group)" : "",
-    on.events ? "/events — cultural and career events: budget, pause (anyone in the group)" : ""].filter(Boolean).join("\n");
+    on.events ? "/events — cultural and career events: budget, pause (anyone in the group)" : "",
+    on.flats ? "/flats — flat search: rent, size, how far, saved ones (anyone in the group)" : ""].filter(Boolean).join("\n");
   const start = on.rooms
     ? `/status — is it running\n/review — decide on ads you haven't answered\n` +
       `/pause [2h] — stop the WG search\n` +
@@ -1018,12 +1044,18 @@ export default {
     // trigger only ever fires on even minutes, the finds one on odd minutes -
     // dispatching on that, not just the exact cron text, keeps working while
     // a changed trigger is still rolling out (that takes Cloudflare minutes).
-    // The jobs trigger fires at :03, :13, …, the casual jobs one at :07, :17, …;
-    // both are checked first, by their text or their minute.
+    // The jobs trigger fires at :03, :13, …, the casual jobs one at :07, :17, …
+    // and, for the flats, :09, :19, …; these are checked first, by their text or their minute.
     const minute = new Date(c.scheduledTime).getUTCMinutes();
     if (c.cron === EVENTS_CRON || minute % 10 === 1) {
       ctx.waitUntil(eventsStep(env, new Store(env.DB), tg).then(
         (r) => console.log("step:", r), (e) => console.error("events failed:", e?.message ?? e)));
+      return;
+    }
+    // the flats share the casual jobs' trigger, two minutes later (the free plan has five triggers)
+    if (minute % 10 === FLATS_MINUTE) {
+      ctx.waitUntil(flatsStep(env, new Store(env.DB), tg).then(
+        (r) => console.log("step:", r), (e) => console.error("flats failed:", e?.message ?? e)));
       return;
     }
     if (c.cron === CASUAL_CRON || minute % 10 === 7) {

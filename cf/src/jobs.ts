@@ -17,8 +17,8 @@
 // Personal data (profiles, CV text, skills) lives in D1 (kv config, and
 // jobs_skills:<id> once changed with /skills), never in this public repo.
 
-import { aiFailed, aiWorked } from "./aikey.ts";
-import { ERASMUS_DEFAULT, loadConfig, NO_CONFIG, slugify, type Config, type Person } from "./config.ts";
+import { aiFailed, aiWorked, keyRejected } from "./aikey.ts";
+import { ERASMUS_DEFAULT, loadConfig, NO_CONFIG, slugify, type Config, type Person, type TopicKey } from "./config.ts";
 import { fmtLeft } from "./settings.ts";
 import type { Store } from "./store.ts";
 import { esc, inTopic, type Button, type Telegram } from "./telegram.ts";
@@ -29,7 +29,7 @@ import { cvPdf, type CvBase } from "./cvpdf.ts";
 import { unescapeHtml } from "./scraper.ts";
 import { adjustLetter, adPage, adText, learn, letterIssues, letterSystem, letterText, letterUser, parseLetter, placeDate, styleOf, type AdPage, type Letter } from "./letter.ts";
 import { letterPdf } from "./pdf.ts";
-import { introduce, topicOf } from "./topics.ts";
+import { introduce, knownTopic, topicOf } from "./topics.ts";
 import { noteError, noteOk } from "./watch.ts";
 
 export const JOBS_CRON = "3,13,23,33,43,53 * * * *";
@@ -61,11 +61,59 @@ export async function activePeople(store: Store, j: Jobs): Promise<string[]> {
 // The AI says a job is for one person, or for everyone ("both" when there are
 // two, "all" otherwise); a card for some of several is stored as "a,b".
 const everyone = (j: Jobs) => (j.people.length === 2 ? "both" : "all");
-/** The people a stored `person` names. */
-const peopleOf = (j: Jobs, person: string | null): string[] =>
-  !person ? [] : person === "both" || person === "all" ? ids(j) : person.split(",").filter((x) => ids(j).includes(x));
+/** Those searched together, in the jobs section's cities (the others have an area of their own). */
+const together = (j: Jobs) => j.people.filter((p) => !p.area);
+/** The people a stored `person` names ("both"/"all": everyone searched together). */
+export const peopleOf = (j: Jobs, person: string | null): string[] =>
+  !person ? [] : person === "both" || person === "all" ? together(j).map((p) => p.id) : person.split(",").filter((x) => ids(j).includes(x));
 /** One known person, or null. */
 const single = (j: Jobs, person: string | null) => (person && byId(j, person) ? person : null);
+
+// ---------------------------------------------------------------- scopes
+// Most people are searched together: the same cities, one card for whoever a
+// job fits. Someone with an area of their own (other cities, other rules, a
+// topic of their own) is a scope by themselves: the same steps run on a view
+// of the config with only them in it, and their jobs are rows of their own
+// (jobs.scope, and "@<id>" at the end of the id), so a job left out for one
+// scope can still be right for another.
+interface Scope { id: string; j: Jobs; active: string[] }   // id: "" for those searched together
+/** The jobs config as one scope sees it. */
+export function viewOf(j: Jobs, scope: string | null | undefined): Jobs {
+  const p = scope ? byId(j, scope) : null;
+  if (p?.area) return { ...j, ...p.area, people: [p] };
+  return j.people.some((x) => x.area) ? { ...j, people: together(j) } : j;
+}
+/** The scope a person is in: their own id, or "" with the others. */
+export const scopeOf = (j: Jobs, who: string | null | undefined): string => (who && byId(j, who)?.area ? who : "");
+/** Every scope with someone searching right now. */
+async function scopesOf(store: Store, j: Jobs): Promise<Scope[]> {
+  const on = await activePeople(store, j);
+  return ["", ...j.people.filter((p) => p.area).map((p) => p.id)]
+    .map((id) => { const v = viewOf(j, id); return { id, j: v, active: on.filter((x) => ids(v).includes(x)) }; })
+    .filter((x) => x.active.length);
+}
+const inScope = (scope: string, s: string) => (scope ? `${s}@${scope}` : s);
+/** A job's id as its source knows it. */
+const sourceId = (r: Pick<JobRow, "id" | "scope">) => (r.scope && r.id.endsWith(`@${r.scope}`) ? r.id.slice(0, -r.scope.length - 1) : r.id);
+/** Where a scope's cards go. */
+export const topicKey = (j: Jobs, scope: string | null | undefined): TopicKey => {
+  const p = scope ? byId(j, scope) : null;
+  return p?.area && p.own_topic ? `jobs:${p.id}` : "jobs";
+};
+/**
+ * Whose jobs a message is about when it names nobody: in someone's own topic
+ * theirs; elsewhere the sender's, if they're searched on their own (not in the
+ * shared jobs topic); "" = those searched together (if there are any).
+ */
+export async function scopeOfMessage(cfg: Config, store: Store, msg: any, from?: any): Promise<string> {
+  const j = cfg.jobs, thread = Number(msg?.message_thread_id) || 0;
+  if (thread) for (const p of j.people)
+    if (p.area && p.own_topic && (await knownTopic(cfg, store, `jobs:${p.id}`)) === thread) return p.id;
+  const rest = together(j).length ? "" : ids(j)[0] ?? "";
+  const me = scopeOf(j, personOfUser(j, from ?? msg?.from));
+  if (!me) return rest;
+  return byId(j, me)!.own_topic && thread && (await knownTopic(cfg, store, "jobs")) === thread ? rest : me;
+}
 
 export interface JobsEnv {
   DB: D1Database;
@@ -109,9 +157,9 @@ const FULL_TIME = /full[- ]?time|vollzeit/;
 /** Why a job is clearly not for anyone searching, by title and listed hours, or null. */
 export function jobRejectReason(title: string, j: Jobs, active: string[] = ids(j), kind = ""): string | null {
   const t = title.toLowerCase();
-  if (SENIOR.test(t)) return "senior or lead role";
-  if (NOT_A_JOB.test(t)) return "apprenticeship, freelance or similar";
   const who = j.people.filter((p) => active.includes(p.id));
+  if (SENIOR.test(t) && !who.some((p) => p.senior)) return "senior or lead role";
+  if (NOT_A_JOB.test(t)) return "apprenticeship, freelance or similar";
   if (j.student_permit && (FULL_TIME.test(kind.toLowerCase()) || FULL_TIME.test(t)) && !STUDENT.test(t) && !who.some((p) => p.full_time)) return "full-time";
   if (!who.some((p) => topicRx(p).test(t))) return `not ${who.map((p) => p.field).join(" or ")} work`;
   // a language in the title that nobody searching speaks: "(Spanish Speaker)", "Working Student with Thai"
@@ -166,6 +214,7 @@ const COLUMNS: Record<string, string> = {
   approved_at: "INTEGER",        // put on the waiting list (🔖 Apply later)
   wide: "INTEGER",               // found by an all-of-Germany search (remote ones): its place gets checked
   was: "TEXT",                   // JSON {status, person} before the last button: what ↩️ Undo goes back to
+  scope: "TEXT",                 // whose own search it's from (someone with an area); null: those searched together
   abroad: "INTEGER",             // an internship outside Germany, for an Erasmus+ traineeship (scripts/linkedin.mjs --erasmus)
 };
 const ready = new WeakSet<D1Database>();
@@ -186,7 +235,7 @@ export interface JobRow {
   url: string; remote: number; kind: string | null; text: string | null; status: string;
   why: string | null; person: string | null; facts: string | null; attempts: number;
   first_seen: number; posted_at: number | null; applied_at: number | null;
-  replied_at: number | null; reminded: number; msg_id: number | null; approved_at?: number | null; was?: string | null; wide?: number | null; abroad?: number | null;
+  replied_at: number | null; reminded: number; msg_id: number | null; approved_at?: number | null; was?: string | null; wide?: number | null; abroad?: number | null; scope?: string | null;
 }
 interface Facts {
   for: string;   // a person's id, everyone ("both"/"all"), some ("a,b"), or "none"
@@ -260,13 +309,13 @@ export function parseWsj(json: any, keep: "all" | "hybrid" | "remote"): Found[] 
       kind: (x.types ?? []).includes("internship") ? "internship" : "werkstudent", text: wsjText(x), wide,
     }));
 }
-async function fetchWsj(store: Store, j: Jobs): Promise<[string, Found[]]> {
-  const pages = wsjPages(j);
+async function fetchWsj(store: Store, scopes: Scope[]): Promise<[string, Found[], string]> {
+  const pages = scopes.filter((x) => x.j.workingstudentjobs).flatMap((x) => wsjPages(x.j).map((p) => ({ ...p, scope: x.id })));
   const i = Number((await store.kvGet("jobs_wsj_page")) ?? 0) % pages.length;
   await store.kvSet("jobs_wsj_page", String((i + 1) % pages.length));
   const r = await fetch(`${WSJ}?${pages[i].q}&ref=neustart`, { headers: { "User-Agent": "neustart job bot" } });
   if (!r.ok) throw new Error(`workingstudentjobs.de ${r.status}`);
-  return [pages[i].q, parseWsj(await r.json(), pages[i].keep)];
+  return [pages[i].q, parseWsj(await r.json(), pages[i].keep), pages[i].scope];
 }
 
 async function fetchBA(q: { q: string; wo: string; r: number; any?: boolean }): Promise<Found[]> {
@@ -304,10 +353,13 @@ async function detailsBA(id: string): Promise<string> {
 
 const escRx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-async function fetchArbeitnow(jobs: Jobs): Promise<Found[]> {
+async function fetchArbeitnow(): Promise<any> {
   const r = await fetch("https://www.arbeitnow.com/api/job-board-api");
   if (!r.ok) throw new Error(`Arbeitnow ${r.status}`);
-  const d = (await r.json()) as any;
+  return r.json();
+}
+/** The feed's jobs in these cities, close by or remote. */
+function parseArbeitnow(d: any, jobs: Jobs): Found[] {
   const here = new RegExp(jobs.cities.map((c) => escRx(c.name.toLowerCase())).join("|"), "i");
   const near = jobs.near.length ? new RegExp(jobs.near.map((c) => escRx(c.toLowerCase())).join("|"), "i") : null;
   const hybrid = /hybrid|home ?office|homeoffice|remote|mobile[sn]? arbeiten/i;
@@ -343,6 +395,16 @@ const whereRule = (j: Jobs) => {
   return `They live in ${live} and can work there on-site, or remotely from home. A job elsewhere in Germany fits only if it's fully remote or asks for presence rarely (a few days a month at most), or if it's hybrid in ${near}. Answer "none" with reason "on-site in <city>" if it needs regular presence anywhere else.` +
     (anywhere.length ? ` Except ${anywhere.join(" and ")}: they take jobs anywhere in Germany, on-site, hybrid or remote - for them any city fits.` : "");
 };
+/**
+ * A town a city's own search found (Teltow for Berlin, Erlangen for Nürnberg)
+ * is within the radius they set, though the matcher only knows the cities'
+ * names: said next to the place, or it calls it "on-site in Teltow".
+ */
+const inRadius = (row: JobRow, j: Jobs): boolean => {
+  const town = fold((row.place ?? "").split(/[,·(|]/)[0].trim());
+  return row.wide === 0 && /^(ba|li):/.test(row.id) && !!town && !/^(germany|deutschland|remote|bundesweit)$/.test(town)
+    && ![...j.cities.map((c) => c.name), ...j.near].some((c) => town.includes(fold(c)));
+};
 export const matchPrompt = (j: Jobs, active: string[] = ids(j)) => MATCH(j, active);
 const MATCH = (j: Jobs, active: string[] = ids(j)) => {
   const n = j.people.length;
@@ -351,10 +413,12 @@ const MATCH = (j: Jobs, active: string[] = ids(j)) => {
   // who's matched right now: when they all take full-time jobs, the student rule isn't in the prompt at all (it only confuses)
   const searching = j.people.filter((p) => active.includes(p.id));
   const ft = searching.filter((p) => p.full_time).map((p) => p.name.toUpperCase());
+  const senior = searching.filter((p) => p.senior).map((p) => p.name.toUpperCase());
+  const seniors = !senior.length ? "senior roles, " : senior.length === searching.length ? "" : `senior roles (except for ${senior.join(" and ")}), `;
   const allFullTime = searching.length > 0 && ft.length === searching.length;
   const none = j.student_permit && !allFullTime
-    ? (ft.length ? `${ft.join(" and ")} also take${ft.length === 1 ? "s" : ""} full-time jobs (kind "full-time"): a full-time job goes to them only, never to the others. ` : "") + `"none" for senior roles, unrelated work, roles needing far more experience than they have, roles requiring native German, and full-time jobs - including a regular job whose ad never says it's for students, part-time or an internship (in Germany those are full-time). Keep Werkstudent jobs, internships, thesis positions and jobs that say part-time is possible. If "none", give reason (max 8 words, "full-time" for full-time jobs) and leave the rest empty.`
-    : `"none" for senior roles, unrelated work, roles needing far more experience than they have, and roles requiring native German. If "none", give reason (max 8 words) and leave the rest empty.`;
+    ? (ft.length ? `${ft.join(" and ")} also take${ft.length === 1 ? "s" : ""} full-time jobs (kind "full-time"): a full-time job goes to them only, never to the others. ` : "") + `"none" for ${seniors}unrelated work, roles needing far more experience than they have, roles requiring native German, and full-time jobs - including a regular job whose ad never says it's for students, part-time or an internship (in Germany those are full-time). Keep Werkstudent jobs, internships, thesis positions and jobs that say part-time is possible. If "none", give reason (max 8 words, "full-time" for full-time jobs) and leave the rest empty.`
+    : `"none" for ${seniors}unrelated work, roles needing far more experience than they have, and roles requiring native German. If "none", give reason (max 8 words) and leave the rest empty.`;
   return `You match German job ads to ${COUNT[n] ?? n} job seeker${n === 1 ? "" : "s"}.${j.situation ? ` ${j.situation}` : ""}
 
 ${j.people.map((p) => `${p.name.toUpperCase()} wants: ${p.wants}${p.full_time ? (p.full_time_wants ? ` Also full-time jobs, but only these: ${p.full_time_wants}. Any other full-time job is "none" for them.` : " Also full-time jobs.") : ""}${p.anywhere ? " Anywhere in Germany." : ""}`).join("\n")}
@@ -389,7 +453,7 @@ async function match(env: JobsEnv, j: Jobs, p: Record<string, Person>, row: JobR
   const user =
     `Searching right now: ${active.map((w) => p[w].name.toUpperCase()).join(" and ")} only - never return anyone else.\n\n` +
     active.map((w) => `${p[w].name.toUpperCase()}: ${p[w].summary}\nSkills: ${p[w].skills.join(", ")}\n\n`).join("") +
-    `=== JOB ===\nTitle: ${row.title}\nCompany: ${row.company}\nPlace: ${row.place}\nType: ${row.kind || "?"}\n\n` +
+    `=== JOB ===\nTitle: ${row.title}\nCompany: ${row.company}\nPlace: ${row.place}${inRadius(row, j) ? " (inside the area they commute in: on-site there is fine)" : ""}\nType: ${row.kind || "?"}\n\n` +
     text.slice(0, MATCH_CHARS);
   const d = JSON.parse(await ai(env.OPENAI_API_KEY, env.FINDS_MODEL || "gpt-5.6-luna", MATCH(j, active), user) || "{}");
   // "none, full-time" for someone who takes full-time jobs: the old student rule talking - it's theirs, as a full-time job
@@ -497,12 +561,14 @@ async function regap(env: JobsEnv, store: Store, tg: Telegram, j: Jobs): Promise
     .bind(MATCH_CHARS, REGAP_PER_TICK).all<JobRow>();
   if (!results?.length) return 0;
   const p = await people(store, j);
-  const active = await activePeople(store, j);
+  const on = await activePeople(store, j);
   let n = 0;
   for (const row of results) {
     const was: Facts = JSON.parse(row.facts!);
+    const v = viewOf(j, row.scope);
+    const mine = on.filter((x) => ids(v).includes(x)), active = mine.length ? mine : ids(v);
     let f: Facts;
-    try { f = row.abroad ? await matchAbroad(env, j, p, row, row.text!, active) : await match(env, j, p, row, row.text!, active); await aiWorked(store); }
+    try { f = row.abroad ? await matchAbroad(env, v, p, row, row.text!, active) : await match(env, v, p, row, row.text!, active); await aiWorked(store); }
     catch (e: any) {
       if (/OpenAI/.test(String(e?.message))) await aiFailed(store, tg, e);
       console.error(`regap failed for ${row.id}:`, e?.message ?? e);
@@ -537,12 +603,14 @@ export async function jobsStep(env: JobsEnv, store: Store, tg: Telegram): Promis
   if (!(await takeLock(db))) return "jobs: another run is still going";
   try {
     await ensureTable(db);
-    const j = cfg.jobs;
-    const names = (await activePeople(store, j)).map((w) => nameOf(j, w)).join(" & ");
-    await introduce(cfg, store, tg, "jobs",
-      `💼 <b>Jobs for ${esc(names)}</b> will be posted here: ${j.student_permit ? "Werkstudent jobs, internships and thesis positions" : "jobs"} ` +
-      `in ${esc(where(j))}, each with who it fits, the gaps, and buttons to track the application.\n\n` +
-      `/jobs - the board · /skills ${ids(j)[0]} - what it matches against · /cv - the CVs`);
+    // hello in each topic, once: the shared one, and each person's own
+    for (const { id, j, active } of await scopesOf(store, cfg.jobs)) {
+      const names = active.map((w) => nameOf(j, w)).join(" & ");
+      await introduce(cfg, store, tg, topicKey(cfg.jobs, id),
+        `💼 <b>Jobs for ${esc(names)}</b> will be posted here: ${j.student_permit ? "Werkstudent jobs, internships and thesis positions" : "jobs"} ` +
+        `in ${esc(where(j))}, each with who it fits, the gaps, and buttons to track the application.\n\n` +
+        `/jobs - the board · /skills ${ids(j)[0]} - what it matches against · /cv - the CVs`);
+    }
     const did: string[] = [];
     did.push(await collect(db, store, cfg.jobs, env));
     did.push(await assess(env, store, tg, cfg.jobs));
@@ -567,43 +635,56 @@ export async function jobsStep(env: JobsEnv, store: Store, tg: Telegram): Promis
 }
 
 async function collect(db: D1Database, store: Store, j: Jobs, env: Partial<JobsEnv> = {}): Promise<string> {
-  const found: Found[] = [];
+  const scopes = await scopesOf(store, j);
+  const found = new Map<string, Found[]>(scopes.map((x) => [x.id, []]));
   const out: string[] = [];
-  const active = await activePeople(store, j);
-  const searches = searchesFor(j, active);
+  // everyone's searches in one rotation
+  const searches = scopes.flatMap((x) => searchesFor(x.j, x.active).map((q) => ({ ...q, scope: x.id })));
   const i = Number((await store.kvGet("jobs_query")) ?? 0) % searches.length;
   for (let k = 0; k < QUERIES_PER_TICK; k++) {
     const q = searches[(i + k) % searches.length];
-    try { const f = await fetchBA(q); found.push(...f); out.push(`"${q.q}" ${q.wo}`); await noteOk(store, "jobs_ba", f.length); }
+    try { const f = await fetchBA(q); found.get(q.scope)!.push(...f); out.push(`"${q.q}" ${q.wo}`); await noteOk(store, "jobs_ba", f.length); }
     catch (e: any) { out.push(`${q.q}: ${e?.message ?? e}`); await noteError(store, "jobs_ba", e); }
   }
   await store.kvSet("jobs_query", String((i + QUERIES_PER_TICK) % searches.length));
+  // one feed for everyone: each scope takes what's in its cities
   if (j.arbeitnow && now() - Number((await store.kvGet("jobs_arbeitnow_at")) ?? 0) >= ARBEITNOW_EVERY) {
     try {
-      const f = await fetchArbeitnow(j); found.push(...f); out.push("Arbeitnow");
-      await store.kvSet("jobs_arbeitnow_at", String(now())); await noteOk(store, "jobs_arbeitnow", f.length);
+      const feed = await fetchArbeitnow();
+      let n = 0;
+      for (const x of scopes) { const f = parseArbeitnow(feed, x.j); n += f.length; found.get(x.id)!.push(...f); }
+      out.push("Arbeitnow");
+      await store.kvSet("jobs_arbeitnow_at", String(now())); await noteOk(store, "jobs_arbeitnow", n);
     } catch (e: any) { out.push(`Arbeitnow: ${e?.message ?? e}`); await noteError(store, "jobs_arbeitnow", e); }
   }
-  if (j.workingstudentjobs) {
-    try { const [q, f] = await fetchWsj(store, j); found.push(...f); out.push(`workingstudentjobs ${q}`); await noteOk(store, "jobs_wsj", f.length); }
+  if (scopes.some((x) => x.j.workingstudentjobs)) {
+    try { const [q, f, scope] = await fetchWsj(store, scopes); found.get(scope)!.push(...f); out.push(`workingstudentjobs ${q}`); await noteOk(store, "jobs_wsj", f.length); }
     catch (e: any) { out.push(`workingstudentjobs: ${e?.message ?? e}`); await noteError(store, "jobs_wsj", e); }
   }
   if (j.xing) {
-    try { const [q, f] = await fetchXing(store, j, active); found.push(...f); out.push(`XING ${q}`); await noteOk(store, "jobs_xing", f.length); }
+    try { const [q, f, scope] = await fetchXing(store, scopes); found.get(scope)?.push(...f); out.push(`XING ${q}`); await noteOk(store, "jobs_xing", f.length); }
     catch (e: any) { out.push(`XING: ${e?.message ?? e}`); await noteError(store, "jobs_xing", e); }
   }
   // internships abroad from Adzuna: one search an hour, for whoever takes them
-  if (env.ADZUNA_APP_ID && env.ADZUNA_APP_KEY && abroadPeople(j, active).length
+  const abroad = scopes.filter((x) => abroadPeople(x.j, x.active).length);
+  if (env.ADZUNA_APP_ID && env.ADZUNA_APP_KEY && abroad.length
       && now() - Number((await store.kvGet("jobs_adzuna_at")) ?? 0) >= ADZUNA_EVERY) {
     try {
       const [q, f] = await fetchAdzuna(store, j, env.ADZUNA_APP_ID, env.ADZUNA_APP_KEY);
-      found.push(...f); out.push(`Adzuna ${q}`);
+      for (const x of abroad) found.get(x.id)!.push(...f);
+      out.push(`Adzuna ${q}`);
       await store.kvSet("jobs_adzuna_at", String(now())); await noteOk(store, "jobs_adzuna", f.length);
     } catch (e: any) { out.push(`Adzuna: ${e?.message ?? e}`); await noteError(store, "jobs_adzuna", e); }
   }
-  if (!found.length) return out.join(" + ") + ": nothing";
-  const { fresh, keep } = await saveFound(db, j, active, found);
-  return `${out.join(" + ")}: ${found.length} found, ${fresh} new, ${keep} to match`;
+  let total = 0, fresh = 0, keep = 0;
+  for (const x of scopes) {
+    const f = found.get(x.id)!;
+    if (!f.length) continue;
+    const r = await saveFound(db, x, f);
+    total += f.length; fresh += r.fresh; keep += r.keep;
+  }
+  if (!total) return out.join(" + ") + ": nothing";
+  return `${out.join(" + ")}: ${total} found, ${fresh} new, ${keep} to match`;
 }
 
 // ---------------------------------------------------------------- Adzuna (internships abroad)
@@ -681,9 +762,9 @@ export function parseXing(html: string, wide = false): Found[] {
 }
 
 /** One XING search a tick, in turn: each person's searches in their cities (and all of Germany for whoever takes jobs anywhere). */
-async function fetchXing(store: Store, j: Jobs, active: string[]): Promise<[string, Found[]]> {
-  const searches = searchesFor(j, active).filter((q) => q.wo || q.any);
-  if (!searches.length) return ["", []];
+async function fetchXing(store: Store, scopes: Scope[]): Promise<[string, Found[], string]> {
+  const searches = scopes.flatMap((x) => searchesFor(x.j, x.active).filter((q) => q.wo || q.any).map((q) => ({ ...q, scope: x.id })));
+  if (!searches.length) return ["", [], ""];
   const i = Number((await store.kvGet("jobs_xing_q")) ?? 0) % searches.length;
   const q = searches[i];
   await store.kvSet("jobs_xing_q", String((i + 1) % searches.length));
@@ -692,18 +773,18 @@ async function fetchXing(store: Store, j: Jobs, active: string[]): Promise<[stri
   if (q.wo) u.searchParams.set("location", q.wo);
   const r = await fetch(u.toString(), { headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36", "Accept-Language": "de-DE,de;q=0.9" } });
   if (!r.ok) throw new Error(`XING ${r.status}`);
-  return [`"${q.q}" ${q.wo || "Germany"}`, parseXing(await r.text(), !q.wo)];
+  return [`"${q.q}" ${q.wo || "Germany"}`, parseXing(await r.text(), !q.wo), q.scope];
 }
 
-/** The ids and same-job keys among these that are stored already. */
-async function knownOf(db: D1Database, found: { id: string; company: string; title: string }[]): Promise<Set<string>> {
-  const ids = [...new Set(found.map((f) => f.id))];
-  const keys = [...new Set(found.map((f) => dedupeKey(f.company, f.title)))];
+/** The ids and same-job keys among these that a scope has already (as stored: with its "@<id>"). */
+async function knownOf(db: D1Database, scope: string, found: { id: string; company: string; title: string }[]): Promise<Set<string>> {
+  const ids = [...new Set(found.map((f) => inScope(scope, f.id)))];
+  const keys = [...new Set(found.map((f) => inScope(scope, dedupeKey(f.company, f.title))))];
   const known = new Set<string>();
-  for (let s = 0; s < ids.length; s += 50) {
+  for (let s = 0; s < Math.max(ids.length, keys.length); s += 50) {
     const a = ids.slice(s, s + 50), b = keys.slice(s, s + 50);
     const { results } = await db.prepare(
-      `SELECT id, dkey FROM jobs WHERE id IN (${a.map(() => "?").join(",")}) OR dkey IN (${b.map(() => "?").join(",") || "''"})`)
+      `SELECT id, dkey FROM jobs WHERE id IN (${a.map(() => "?").join(",") || "''"}) OR dkey IN (${b.map(() => "?").join(",") || "''"})`)
       .bind(...a, ...b).all<{ id: string; dkey: string }>();
     for (const r of results ?? []) { known.add(r.id); known.add(r.dkey); }
   }
@@ -711,21 +792,27 @@ async function knownOf(db: D1Database, found: { id: string; company: string; tit
 }
 
 /** Store the jobs not seen before: "new" to be matched, or "skipped" with the rule that left it out. */
-async function saveFound(db: D1Database, j: Jobs, active: string[], found: Found[]): Promise<{ fresh: number; keep: number }> {
-  const known = await knownOf(db, found);
+async function saveFound(db: D1Database, { id: scope, j, active }: Scope, found: Found[]): Promise<{ fresh: number; keep: number }> {
+  const known = await knownOf(db, scope, found);
   let fresh = 0, keep = 0;
+  // left out as too far when the all-of-Germany search came across it first, and now found by a city's own
+  // search: it's within the radius after all (Hallstadt next to Bamberg), so it gets its turn
+  const near = [...new Set(found.filter((f) => !f.wide && f.id.startsWith("ba:")).map((f) => inScope(scope, f.id)))].filter((id) => known.has(id)).slice(0, 90);
+  if (near.length) keep += (await db.prepare(
+    `UPDATE jobs SET status='new', why=NULL, wide=0, attempts=0 WHERE id IN (${near.map(() => "?").join(",")})
+     AND wide=1 AND status='skipped' AND (why LIKE 'on-site in %' OR why LIKE 'ai: on-site in %')`).bind(...near).run()).meta?.changes ?? 0;
   for (const f of found) {
-    const dkey = dedupeKey(f.company, f.title);
-    if (known.has(f.id) || known.has(dkey)) continue;
-    known.add(f.id); known.add(dkey);
+    const id = inScope(scope, f.id), dkey = inScope(scope, dedupeKey(f.company, f.title));
+    if (known.has(id) || known.has(dkey)) continue;
+    known.add(id); known.add(dkey);
     fresh++;
     const why = f.abroad ? abroadRejectReason(f.title, f.place, j, active) : jobRejectReason(f.title, j, active, f.kind);
     if (!why) keep++;
     await db.prepare(
-      `INSERT OR IGNORE INTO jobs (id,dkey,source,title,company,place,url,remote,kind,text,status,why,first_seen,wide,abroad)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .bind(f.id, dkey, f.source, f.title, f.company, f.place, f.url, f.remote ? 1 : 0, f.kind,
-            f.text ? f.text.slice(0, 6000) : null, why ? "skipped" : "new", why, now(), f.wide ? 1 : 0, f.abroad ? 1 : 0).run();
+      `INSERT OR IGNORE INTO jobs (id,dkey,source,title,company,place,url,remote,kind,text,status,why,first_seen,wide,abroad,scope)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(id, dkey, f.source, f.title, f.company, f.place, f.url, f.remote ? 1 : 0, f.kind,
+            f.text ? f.text.slice(0, 6000) : null, why ? "skipped" : "new", why, now(), f.wide ? 1 : 0, f.abroad ? 1 : 0, scope || null).run();
   }
   return { fresh, keep };
 }
@@ -738,6 +825,7 @@ async function saveFound(db: D1Database, j: Jobs, active: string[], found: Found
  *   {op: "known", jobs: [{id, company, title}]}  -> {unknown: [id]}
  *   {op: "add", jobs: [Found]}                    -> {fresh, keep}
  * Added jobs go through the same rules, matching and cards as the rest.
+ * scope (known, add): whose own search found them, for someone with an area.
  */
 export async function ingestJobs(db: D1Database, store: Store, body: any): Promise<{ status: number; json: unknown }> {
   const cfg = await loadConfig(store);
@@ -746,9 +834,10 @@ export async function ingestJobs(db: D1Database, store: Store, body: any): Promi
   if (body?.op === "needtext") {
     await ensureTable(db);
     const { results } = await db.prepare(
-      `SELECT id FROM jobs WHERE id LIKE 'li:%' AND COALESCE(text, '') = '' AND status IN ('new','ready','posted','approved')
-       ORDER BY CASE status WHEN 'approved' THEN 0 WHEN 'posted' THEN 1 ELSE 2 END, first_seen DESC LIMIT 20`).all<{ id: string }>();
-    return { status: 200, json: { ids: (results ?? []).map((r) => r.id) } };
+      `SELECT id, scope FROM jobs WHERE id LIKE 'li:%' AND COALESCE(text, '') = '' AND status IN ('new','ready','posted','approved')
+       ORDER BY CASE status WHEN 'approved' THEN 0 WHEN 'posted' THEN 1 ELSE 2 END, first_seen DESC LIMIT 20`).all<{ id: string; scope: string | null }>();
+    // LinkedIn's own ids: one page serves everyone the job was found for
+    return { status: 200, json: { ids: [...new Set((results ?? []).map(sourceId))] } };
   }
   if (body?.op === "text") {
     await ensureTable(db);
@@ -756,8 +845,8 @@ export async function ingestJobs(db: D1Database, store: Store, body: any): Promi
     if (!items) return { status: 400, json: { error: "expected {op: text, jobs: [{id, text}]}" } };
     // only a job without a description yet ("" counts as none); the answer says how many really were
     let saved = 0;
-    for (const f of items) saved += (await db.prepare("UPDATE jobs SET text=?, kind=COALESCE(NULLIF(kind,''), ?) WHERE id=? AND COALESCE(text, '') = ''")
-      .bind(String(f.text).slice(0, 6000), String(f.kind ?? "").slice(0, 100), f.id).run()).meta?.changes ?? 0;
+    for (const f of items) saved += (await db.prepare("UPDATE jobs SET text=?, kind=COALESCE(NULLIF(kind,''), ?) WHERE (id=? OR id LIKE ?) AND COALESCE(text, '') = ''")
+      .bind(String(f.text).slice(0, 6000), String(f.kind ?? "").slice(0, 100), f.id, `${f.id}@%`).run()).meta?.changes ?? 0;
     return { status: 200, json: { saved } };
   }
   const list = Array.isArray(body?.jobs) ? body.jobs : null;
@@ -765,9 +854,18 @@ export async function ingestJobs(db: D1Database, store: Store, body: any): Promi
   const ok = list && list.length <= 200 && list.every((f: any) => str(f?.id) && /^[a-z]{2}:/.test(f.id) && str(f.title) && str(f.company));
   if (!ok || !["known", "add"].includes(body?.op)) return { status: 400, json: { error: "expected {op: known|add, jobs: [{id, title, company, …}]}" } };
   await ensureTable(db);
+  // for whom: the scope named, else whoever takes internships abroad (for those), else those searched together
+  const scopes = await scopesOf(store, cfg.jobs);
+  const named = str(body.scope) && scopeOf(cfg.jobs, body.scope);
+  const abroad = list.some((f: any) => f.abroad === true) ? scopes.filter((x) => abroadPeople(x.j, x.active).length) : [];
+  const to = named ? scopes.filter((x) => x.id === named) : abroad.length ? abroad : scopes.filter((x) => !x.id);
   if (body.op === "known") {
-    const known = await knownOf(db, list);
-    return { status: 200, json: { unknown: list.filter((f: any) => !known.has(f.id) && !known.has(dedupeKey(f.company, f.title))).map((f: any) => f.id) } };
+    const unknown = new Set<string>();
+    for (const x of to) {
+      const known = await knownOf(db, x.id, list);
+      for (const f of list) if (!known.has(inScope(x.id, f.id)) && !known.has(inScope(x.id, dedupeKey(f.company, f.title)))) unknown.add(f.id);
+    }
+    return { status: 200, json: { unknown: list.map((f: any) => f.id).filter((id: string) => unknown.has(id)) } };
   }
   const found: Found[] = list.map((f: any) => ({
     id: f.id, source: String(f.source ?? "outside").slice(0, 30), title: f.title.slice(0, 300), company: f.company.slice(0, 200),
@@ -775,23 +873,31 @@ export async function ingestJobs(db: D1Database, store: Store, body: any): Promi
     kind: String(f.kind ?? "").slice(0, 100), text: f.text ? String(f.text).slice(0, 6000) : undefined, wide: f.wide === true,
     abroad: f.abroad === true,
   }));
-  return { status: 200, json: await saveFound(db, cfg.jobs, await activePeople(store, cfg.jobs), found) };
+  const sum = { fresh: 0, keep: 0 };
+  for (const x of to) { const r = await saveFound(db, x, found); sum.fresh += r.fresh; sum.keep += r.keep; }
+  return { status: 200, json: sum };
 }
 
-async function assess(env: JobsEnv, store: Store, tg: Telegram, j: Jobs): Promise<string> {
+async function assess(env: JobsEnv, store: Store, tg: Telegram, all: Jobs): Promise<string> {
   const db = env.DB;
-  const { results } = await db.prepare(
-    // a LinkedIn job waits up to 30 minutes for its page (the German it asks for is on it)
-    `SELECT * FROM jobs WHERE status='new' AND NOT (id LIKE 'li:%' AND text IS NULL AND first_seen > ?)
-     ORDER BY first_seen, rowid LIMIT ?`).bind(now() - 1800, ASSESS_PER_TICK).all<JobRow>();
-  if (!results?.length) return "";
-  const limits = await germanLimits(store, j);
-  const p = await people(store, j);
-  const active = await activePeople(store, j);
+  const scopes = await scopesOf(store, all);
+  // each scope gets its share of a tick: one person's flood of new jobs doesn't hold up the others'
+  const share = scopes.length > 1 ? Math.max(2, Math.floor((2 * ASSESS_PER_TICK) / scopes.length)) : ASSESS_PER_TICK;
+  const todo: { row: JobRow; x: Scope }[] = [];
+  for (const x of scopes) {
+    const { results } = await db.prepare(
+      // a LinkedIn job waits up to 30 minutes for its page (the German it asks for is on it)
+      `SELECT * FROM jobs WHERE status='new' AND COALESCE(scope,'')=? AND NOT (id LIKE 'li:%' AND text IS NULL AND first_seen > ?)
+       ORDER BY first_seen, rowid LIMIT ?`).bind(x.id, now() - 1800, share).all<JobRow>();
+    todo.push(...(results ?? []).map((row) => ({ row, x })));
+  }
+  if (!todo.length) return "";
+  const limits = await germanLimits(store, all);
+  const p = await people(store, all);
   let ok = 0, none = 0;
-  for (const row of results) {
+  for (const { row, x: { j, active } } of todo) {
     try {
-      const text = row.text ?? (row.id.startsWith("ba:") ? await detailsBA(row.id) : row.id.startsWith("xi:") ? (await adPage(row.url))?.text ?? "" : "");
+      const text = row.text ?? (row.id.startsWith("ba:") ? await detailsBA(sourceId(row)) : row.id.startsWith("xi:") ? (await adPage(row.url))?.text ?? "" : "");
       const f = row.abroad ? await matchAbroad(env, j, p, row, text, active) : await match(env, j, p, row, text, active);
       await aiWorked(store);
       if (f.for === "none") { none++; await setJob(db, row.id, { status: "skipped", why: `ai: ${f.reason || "not a fit"}`, text: text ? text.slice(0, 6000) : null }); continue; }
@@ -809,6 +915,8 @@ async function assess(env: JobsEnv, store: Store, tg: Telegram, j: Jobs): Promis
       await setJob(db, row.id, { status: "ready", person: personOf(j, g.keep, f.for), kind: f.kind, facts: JSON.stringify(f), text: text ? text.slice(0, 6000) : null });
     } catch (e: any) {
       if (/OpenAI/.test(String(e?.message))) await aiFailed(store, tg, e);
+      // a rejected key or no credit isn't this job's fault: all of them wait until it's fixed
+      if (keyRejected(String(e?.message))) return "waiting for a working OpenAI key";
       const tries = row.attempts + 1;
       await setJob(db, row.id, tries >= MAX_ATTEMPTS ? { attempts: tries, status: "skipped", why: `failed: ${String(e?.message ?? e).slice(0, 60)}` } : { attempts: tries });
       console.error(`job match failed for ${row.id}:`, e?.message ?? e);
@@ -928,7 +1036,11 @@ export function trackerCard(row: JobRow, j: Jobs, note = ""): string {
   ].filter(Boolean).join("\n\n");
 }
 
-const topic = async (cfg: Config, store: Store, tg: Telegram) => inTopic(await topicOf(cfg, store, tg, "jobs"));
+/** Where a scope's messages go: the shared jobs topic, or the person's own. */
+const topic = async (cfg: Config, store: Store, tg: Telegram, scope: string | null = null) => inTopic(await topicOf(cfg, store, tg, topicKey(cfg.jobs, scope)));
+/** As an answer to a message - only in the topic it's in (Telegram can't reply across topics). */
+const replyTo = (msg: any, where: Record<string, unknown>): Record<string, unknown> =>
+  msg.chat?.type === "private" || (msg.message_thread_id && where.message_thread_id && msg.message_thread_id !== where.message_thread_id) ? {} : { reply_to_message_id: msg.message_id };
 
 async function post(env: JobsEnv, store: Store, tg: Telegram, cfg: Config): Promise<number> {
   const db = env.DB;
@@ -938,7 +1050,7 @@ async function post(env: JobsEnv, store: Store, tg: Telegram, cfg: Config): Prom
   for (const row of results ?? []) {
     const shown = { ...row, status: "posted" };
     try {
-      const r = await tg.send(card(shown, cfg.jobs), { ...tg.keyboard(jobKeyboard(shown, cfg.jobs)), ...(await topic(cfg, store, tg)) });
+      const r = await tg.send(card(shown, cfg.jobs), { ...tg.keyboard(jobKeyboard(shown, cfg.jobs)), ...(await topic(cfg, store, tg, row.scope)) });
       await setJob(db, row.id, { status: "posted", posted_at: now(), msg_id: r?.result?.message_id ?? null });
       n++;
     } catch (e: any) {
@@ -974,12 +1086,13 @@ async function repost(db: D1Database, store: Store, tg: Telegram, j: Jobs): Prom
     await store.kvSet("jobs_repost_stuck", String(stuck));
     return results?.length ?? 0;
   }
-  const active = await activePeople(store, j);
-  const { results } = await db.prepare("SELECT id, msg_id, title, kind FROM jobs WHERE status='posted'")
-    .all<{ id: string; msg_id: number | null; title: string; kind: string | null }>();
+  const on = await activePeople(store, j);
+  const { results } = await db.prepare("SELECT id, msg_id, title, kind, scope FROM jobs WHERE status='posted'")
+    .all<{ id: string; msg_id: number | null; title: string; kind: string | null; scope: string | null }>();
   for (const r of results ?? []) {
     if (r.msg_id) try { await tg.deleteMessage(r.msg_id); } catch { /* already gone or too old */ }
-    const why = mode === "recheck" ? jobRejectReason(r.title, j, active, r.kind ?? "") : null;
+    const v = viewOf(j, r.scope);
+    const why = mode === "recheck" ? jobRejectReason(r.title, v, on.filter((x) => ids(v).includes(x)), r.kind ?? "") : null;
     await setJob(db, r.id, mode === "1" ? { status: "ready", msg_id: null }
       : why ? { status: "skipped", why, msg_id: null } : { status: "new", attempts: 0, msg_id: null });
   }
@@ -1006,8 +1119,8 @@ async function recheck(env: JobsEnv, store: Store, tg: Telegram, cfg: Config): P
   let gone = 0;
   for (const row of results ?? []) {
     const [url, init]: [string, RequestInit] = row.id.startsWith("ba:")
-      ? [`${BA}/pc/v4/jobdetails/${btoa(String.fromCharCode(...new TextEncoder().encode(row.id.slice(3))))}`, { headers: BA_KEY }]
-      : row.id.startsWith("ws:") ? [`${WSJ}/${row.id.slice(3)}`, { headers: { "User-Agent": "neustart job bot" } }]
+      ? [`${BA}/pc/v4/jobdetails/${btoa(String.fromCharCode(...new TextEncoder().encode(sourceId(row).slice(3))))}`, { headers: BA_KEY }]
+      : row.id.startsWith("ws:") ? [`${WSJ}/${sourceId(row).slice(3)}`, { headers: { "User-Agent": "neustart job bot" } }]
         : [row.url, { redirect: "manual" }];
     let status = 0;
     try { status = (await fetch(url, init)).status; } catch { /* try again later */ }
@@ -1028,7 +1141,7 @@ async function remind(env: JobsEnv, store: Store, tg: Telegram, cfg: Config): Pr
     .bind(now() - FOLLOW_UP_DAYS * 86400).all<JobRow>();
   for (const row of results ?? []) {
     await tg.send(trackerCard(row, cfg.jobs, `⏰ <b>No answer after ${FOLLOW_UP_DAYS} days</b> - a short follow-up email often helps, or set the status below.`),
-      { ...tg.keyboard(jobKeyboard(row, cfg.jobs)), ...(await topic(cfg, store, tg)) });
+      { ...tg.keyboard(jobKeyboard(row, cfg.jobs)), ...(await topic(cfg, store, tg, row.scope)) });
     await setJob(db, row.id, { reminded: 1 });
   }
   return results?.length ?? 0;
@@ -1051,24 +1164,25 @@ export async function jobButton(env: JobsEnv, store: Store, tg: Telegram, cq: an
   if (act === "nudge") {
     const msg = await setNudge(db, store, tg, cfg, who, ref);
     await tg.answerCallback(cq.id, msg.replace(/<[^>]+>/g, ""));
-    try { const [t, kb] = await nudgeCard(store, cfg); await tg.editText(cq.message.chat.id, cq.message.message_id, t, kb); } catch { /* unchanged */ }
+    try { const [t, kb] = await nudgeCard(store, cfg, scopeOf(j, who)); await tg.editText(cq.message.chat.id, cq.message.message_id, t, kb); } catch { /* unchanged */ }
     return;
   }
   // jb:german:<person>:<level> - the /german buttons
   if (act === "german") {
     const msg = await setGerman(store, cfg, who, ref);
     await tg.answerCallback(cq.id, msg.replace(/<[^>]+>/g, ""));
-    try { const [t, kb] = await germanCard(store, cfg); await tg.editText(cq.message.chat.id, cq.message.message_id, t, kb); } catch { /* unchanged */ }
+    try { const [t, kb] = await germanCard(store, cfg, scopeOf(j, who)); await tg.editText(cq.message.chat.id, cq.message.message_id, t, kb); } catch { /* unchanged */ }
     return;
   }
-  if (act === "csv") { await tg.answerCallback(cq.id, "Making the CSV…"); await sendTrackerCsv(db, store, tg, cfg); return; }
+  if (act === "csv") { await tg.answerCallback(cq.id, "Making the CSV…"); await sendTrackerCsv(db, store, tg, cfg, scopeOf(j, who)); return; }
   if (act === "list") {
     await tg.answerCallback(cq.id);
-    if (who === "tracker") await sendTracker(db, store, tg, cfg);
+    if (who === "tracker") await sendTracker(db, store, tg, cfg, byId(j, ref) ? ref : null);
     else {
       // jb:list:waiting:<page>.<person|all> - a page of the list, in the same message; from the board: the presser's own
-      const m = /^(\d+)(?:\.(\w+))?$/.exec(ref);
-      const whose = m ? (m[2] && m[2] !== "all" && byId(j, m[2]) ? m[2] : null) : personOfUser(j, cq.from);
+      const m = /^(\d+)(?:\.([\w-]+))?$/.exec(ref);
+      const me = personOfUser(j, cq.from);
+      const whose = m ? (m[2] && m[2] !== "all" && byId(j, m[2]) ? m[2] : null) : scopeOf(j, me) ? null : me;
       if (m && cq.message) await sendWaitingList(db, store, tg, cfg, Number(m[1]), { chat: cq.message.chat.id, msg: cq.message.message_id }, whose);
       else await sendWaitingList(db, store, tg, cfg, 0, undefined, whose);
     }
@@ -1085,7 +1199,7 @@ export async function jobButton(env: JobsEnv, store: Store, tg: Telegram, cq: an
   if (act === "lshow") {
     if (row.status !== "approved") { await tg.answerCallback(cq.id, "Not on the waiting list any more"); return; }
     await tg.answerCallback(cq.id);
-    const sent = await tg.send(card(row, j), { ...tg.keyboard(jobKeyboard(row, j)), ...(await topic(cfg, store, tg)) });
+    const sent = await tg.send(card(row, j), { ...tg.keyboard(jobKeyboard(row, j)), ...(await topic(cfg, store, tg, row.scope)) });
     await setJob(db, id, { msg_id: sent?.result?.message_id ?? null });
     return;
   }
@@ -1149,7 +1263,6 @@ export async function jobButton(env: JobsEnv, store: Store, tg: Telegram, cq: an
 }
 
 const WAIT_PAGE = 10;
-/** The waiting list as one message: a numbered line per ad, a button per number for its card, pages of ten. */
 /** The person behind a Telegram account (their config's telegram: id or @username), or null. */
 export function personOfUser(j: Jobs, from: { id?: number | string; username?: string } | undefined): string | null {
   if (!from) return null;
@@ -1195,13 +1308,15 @@ export function waitingListCard(all: JobRow[], j: Jobs, page = 0, who: string | 
   return [text, kb];
 }
 
+/** Rows of one scope: "" for those searched together. */
+const SCOPE = "COALESCE(scope,'')=?";
 /** /waitinglist: the ads on the waiting list, as one message (who: only theirs); each ad's card on tap. Turning a page edits that message. */
 export async function sendWaitingList(db: D1Database, store: Store, tg: Telegram, cfg: Config, page = 0, edit?: { chat: number | string; msg: number }, who: string | null = null): Promise<void> {
   await ensureTable(db);
-  const { results } = await db.prepare("SELECT * FROM jobs WHERE status='approved' ORDER BY approved_at, rowid").all<JobRow>();
+  const { results } = await db.prepare(`SELECT * FROM jobs WHERE status='approved' AND ${SCOPE} ORDER BY approved_at, rowid`).bind(scopeOf(cfg.jobs, who)).all<JobRow>();
   const [text, kb] = waitingListCard(results ?? [], cfg.jobs, page, who);
   if (edit) { try { await tg.editText(edit.chat, edit.msg, text, kb); } catch { /* unchanged */ } return; }
-  await tg.send(text, { ...(kb.length ? tg.keyboard(kb) : {}), ...(await topic(cfg, store, tg)) });
+  await tg.send(text, { ...(kb.length ? tg.keyboard(kb) : {}), ...(await topic(cfg, store, tg, scopeOf(cfg.jobs, who))) });
 }
 
 // ---------------------------------------------------------------- the tracker as a spreadsheet
@@ -1269,9 +1384,9 @@ export function otherLanguages(title: string, text: string, speaks: string[]): s
 
 // ---------------------------------------------------------------- German
 const CHOICES: [string, string][] = [["none", "Not required"], ["b1", "B1"], ["b2", "B2"], ["c1", "C1"], ["any", "No limit"]];
-/** /german: each person's limit, with buttons. */
-export async function germanCard(store: Store, cfg: Config): Promise<[string, Button[][]]> {
-  const j = cfg.jobs, limits = await germanLimits(store, j), active = await activePeople(store, j);
+/** /german: each person's limit, with buttons (scope: only the person searched on their own). */
+export async function germanCard(store: Store, cfg: Config, scope = ""): Promise<[string, Button[][]]> {
+  const j = cfg.jobs, limits = await germanLimits(store, j), active = (await activePeople(store, j)).filter((w) => scopeOf(j, w) === scope);
   const say = (r: number) => (r >= 6 ? "no limit" : r === 0 ? "only jobs that don't need German" : `up to ${LEVELS[r]}`);
   const text = [`🗣 <b>German</b>`, ...active.map((w) => `${byId(j, w)!.icon} ${nameOf(j, w)}: <b>${say(limits[w])}</b>`),
     `<i>Jobs asking for more aren't posted, and ones already posted or on the waiting list come down. A job that doesn't say goes through.</i>`].join("\n\n");
@@ -1301,8 +1416,9 @@ async function enforceGerman(db: D1Database, store: Store, tg: Telegram, cfg: Co
   let n = 0;
   for (const r of results ?? []) {
     // far away: fine when everyone it's for takes jobs anywhere
-    const far = cfg.jobs.remote && !peopleOf(cfg.jobs, r.person).every((id) => byId(cfg.jobs, id)?.anywhere)
-      ? tooFar(r, r.facts ? JSON.parse(r.facts) : {}, cfg.jobs) : null;
+    const v = viewOf(cfg.jobs, r.scope);
+    const far = v.remote && !peopleOf(cfg.jobs, r.person).every((id) => byId(cfg.jobs, id)?.anywhere)
+      ? tooFar(r, r.facts ? JSON.parse(r.facts) : {}, v) : null;
     if (far) {
       if (r.msg_id) try { await tg.deleteMessage(r.msg_id); } catch { /* gone, or older than 48 h */ }
       await setJob(db, r.id, { status: "skipped", why: far, msg_id: null });
@@ -1451,32 +1567,33 @@ const csvCell = (v: string) => (/[",\n;]/.test(v) ? `"${v.replace(/"/g, '""')}"`
 /** The same as plain CSV (no colours: a CSV can't hold them). */
 export const trackerCsv = (rows: JobRow[], j: Jobs) =>
   "\ufeff" + [HEAD.map((h) => h.title), ...trackerRows(rows, j)].map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
-export async function sendTrackerCsv(db: D1Database, store: Store, tg: Telegram, cfg: Config): Promise<void> {
+export async function sendTrackerCsv(db: D1Database, store: Store, tg: Telegram, cfg: Config, scope = ""): Promise<void> {
   await ensureTable(db);
   const { results } = await db.prepare(
-    `SELECT * FROM jobs WHERE status IN (${TRACKED.map(() => "?").join(",")}) ORDER BY COALESCE(applied_at, posted_at)`).bind(...TRACKED).all<JobRow>();
-  const where = await topic(cfg, store, tg);
+    `SELECT * FROM jobs WHERE status IN (${TRACKED.map(() => "?").join(",")}) AND ${SCOPE} ORDER BY COALESCE(applied_at, posted_at)`).bind(...TRACKED, scope).all<JobRow>();
+  const where = await topic(cfg, store, tg, scope);
   if (!results?.length) { await tg.send("📋 Nothing in the tracker yet - no CSV to make.", where); return; }
   await tg.sendFile(`tracker-${new Date(Date.now()).toISOString().slice(0, 10)}.xlsx`, trackerXlsx(results, cfg.jobs),
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     { ...where, caption: `📥 Tracker · ${results.length} application${results.length > 1 ? "s" : ""}` });
 }
 
-/** /tracker: the counts, then every application with its status and the buttons to change it. */
-export async function sendTracker(db: D1Database, store: Store, tg: Telegram, cfg: Config): Promise<void> {
+/** /tracker: the counts, then every application with its status and the buttons to change it (who: only theirs). */
+export async function sendTracker(db: D1Database, store: Store, tg: Telegram, cfg: Config, who: string | null = null): Promise<void> {
+  const scope = scopeOf(cfg.jobs, who);
   await ensureTable(db);
   const { results } = await db.prepare(
-    `SELECT * FROM jobs WHERE status IN (${TRACKED.map(() => "?").join(",")}) ORDER BY COALESCE(replied_at, applied_at) DESC LIMIT 25`)
-    .bind(...TRACKED).all<JobRow>();
-  const rows = results ?? [];
-  const where = await topic(cfg, store, tg);
+    `SELECT * FROM jobs WHERE status IN (${TRACKED.map(() => "?").join(",")}) AND ${SCOPE} ORDER BY COALESCE(replied_at, applied_at) DESC LIMIT 25`)
+    .bind(...TRACKED, scope).all<JobRow>();
+  const rows = (results ?? []).filter((r) => !who || peopleOf(cfg.jobs, r.person).includes(who));
+  const where = await topic(cfg, store, tg, scope);
   if (!rows.length) { await tg.send("📋 <b>Tracker</b>\n\nNothing in it yet. ✅ Applied on a job card puts it here.", where); return; }
   const n = (st: string[]) => rows.filter((r) => st.includes(r.status)).length;
   await tg.send(`📋 <b>Tracker</b> · ${rows.length} application${rows.length > 1 ? "s" : ""}\n\n<pre>` + [
     ["⏳ Waiting", n(["applied", "already"])], ["🗓 Interview set", n(["interview"])], ["🎉 Offer received", n(["offer"])],
     ["🤝 Offer accepted", n(["accepted"])], ["🙅 Offer declined", n(["declined"])], ["❌ Rejected", n(["rejected"])],
   ].map(([l, c]) => rowOf(String(l), Number(c))).join("\n") + "</pre>",
-    { ...where, ...tg.keyboard([[{ text: "📥 Download as Excel", callback_data: "jb:csv:-:-" }]]) });
+    { ...where, ...tg.keyboard([[{ text: "📥 Download as Excel", callback_data: `jb:csv:${scope || "-"}:-` }]]) });
   for (const r of rows) await tg.send(trackerCard(r, cfg.jobs), { ...tg.keyboard(jobKeyboard(r, cfg.jobs)), ...where });
 }
 
@@ -1567,7 +1684,7 @@ async function cvButton(env: JobsEnv, store: Store, tg: Telegram, cfg: Config, r
   const key = `cvjob:${row.id}:${w}`;
   const known: KnownSkills = JSON.parse((await store.kvGet(`cv_skills:${w}`)) ?? "{}");
   let s: CvJob | null = JSON.parse((await store.kvGet(key)) ?? "null");
-  const where = await topic(cfg, store, tg);
+  const where = await topic(cfg, store, tg, row.scope);
   const chatId = cq.message?.chat?.id;
   const failed = async (e: any) => {
     if (/OpenAI/.test(String(e?.message))) await aiFailed(store, tg, e);
@@ -1661,7 +1778,7 @@ async function letterButton(env: JobsEnv, store: Store, tg: Telegram, cfg: Confi
   const saved: SavedLetter | null = JSON.parse((await store.kvGet(key)) ?? "null");
   const cheap = env.FINDS_MODEL || "gpt-5.6-luna";
   const call = (model: string, sys: string, user: string, json: boolean) => ai(env.OPENAI_API_KEY, model, sys, user, json);
-  const where = await topic(cfg, store, tg);
+  const where = await topic(cfg, store, tg, row.scope);
   const f: Partial<Facts> = row.facts ? JSON.parse(row.facts) : {};
   // ✍️ Cover letter, or ✍️ Write anyway after "only the short version": a new letter, its own message
   const fresh = act === "letter" || act === "wany";
@@ -1733,15 +1850,15 @@ async function letterButton(env: JobsEnv, store: Store, tg: Telegram, cfg: Confi
     if (fresh || act === "wredo") {
       const style = await styleOf(store, w);
       l = parseLetter(await call(env.OPENAI_MODEL, letterSystem(p),
-        letterUser({ title: row.title, company: row.company, place: row.place, ref: row.id.startsWith("ba:") ? row.id.slice(3) : "", text }, style, notes), true));
+        letterUser({ title: row.title, company: row.company, place: row.place, ref: row.id.startsWith("ba:") ? sourceId(row).slice(3) : "", text }, style, notes), true));
       // a check that costs nothing; only a problem found costs a (cheap) fix
       const issues = letterIssues(l, known, text, f.skills ?? []);
-      if (issues.length) l = await adjustLetter(call, cheap, l, `Fix these problems: ${issues.join("; ")}.`, p.cv, notes);
+      if (issues.length) l = await adjustLetter(call, cheap, l, `Fix these problems: ${issues.join("; ")}.`, p.cv, notes, p.availability);
     } else if (resend) {
-      l = await adjustLetter(call, cheap, saved!.l, `Change the letter as the applicant asks: "${note.slice(0, 1000)}". Keep everything else as it is.`, p.cv, notes);
+      l = await adjustLetter(call, cheap, saved!.l, `Change the letter as the applicant asks: "${note.slice(0, 1000)}". Keep everything else as it is.`, p.cv, notes, p.availability);
     } else {
       const how = act.slice(1);
-      l = await adjustLetter(call, cheap, saved!.l, how, p.cv, notes);
+      l = await adjustLetter(call, cheap, saved!.l, how, p.cv, notes, p.availability);
       if (["short", "long", "formal", "casual"].includes(how)) await store.kvSet(`letter_style:${w}`, JSON.stringify(learn(await styleOf(store, w), how)));
     }
     await aiWorked(store);
@@ -1883,15 +2000,23 @@ export async function jobLink(env: JobsEnv, store: Store, tg: Telegram, msg: any
   if (!command && !/https?:\/\//i.test(text)) return false;
   const link = parseJobLink(text, cfg.jobs, command);
   if (!link && !command) return false;
-  const where = await topic(cfg, store, tg);
+  // whose, when the message doesn't say: in someone's own topic theirs (or the sender's, if they're searched on their own)
+  const mine = await scopeOfMessage(cfg, store, msg);
+  if (link && !link.who && mine) link.who = mine;
+  const where = await topic(cfg, store, tg, scopeOf(cfg.jobs, link?.who) || mine);
   if (!link) {
     if (command) await tg.send("Send it as <code>/addjob https://…</code> (a name after it says whose it is), or just post the job's link in the jobs topic.",
-      { ...where, ...(msg.chat?.type === "private" ? {} : { reply_to_message_id: msg.message_id }) });
+      { ...where, ...replyTo(msg, where) });
     return command;
   }
-  // in the group only in the jobs topic; privately always
-  const jobsTopic = await topicOf(cfg, store, tg, "jobs");
-  if (!command && msg.chat?.type !== "private" && jobsTopic && Number(msg.message_thread_id) !== jobsTopic) return false;
+  // in the group only in a jobs topic (the shared one, or someone's own); privately always
+  if (!command && msg.chat?.type !== "private") {
+    const thread = Number(msg.message_thread_id) || 0;
+    const own = cfg.jobs.people.filter((p) => p.area && p.own_topic).map((p) => `jobs:${p.id}` as TopicKey);
+    // the shared topic is looked at even if nobody is searched together: links there still name someone
+    const topics = [await topicOf(cfg, store, tg, "jobs"), ...(await Promise.all(own.map((k) => knownTopic(cfg, store, k))))].filter(Boolean);
+    if (topics.length && !topics.includes(thread)) return false;
+  }
   const work = addJobFromLink(env, store, tg, cfg, link, msg).catch(async (e: any) => {
     console.error("job from a link failed:", e?.message ?? e);
     if (/OpenAI/.test(String(e?.message))) await aiFailed(store, tg, e);
@@ -1904,11 +2029,13 @@ export async function jobLink(env: JobsEnv, store: Store, tg: Telegram, msg: any
 async function addJobFromLink(env: JobsEnv, store: Store, tg: Telegram, cfg: Config, link: { url: string; who: string | null }, msg: any): Promise<void> {
   const db = env.DB, j = cfg.jobs;
   await ensureTable(db);
-  const where = await topic(cfg, store, tg);
-  const reply = msg.chat?.type === "private" ? {} : { reply_to_message_id: msg.message_id };
-  const id = await linkId(link.url);
+  // nobody is searched together: it's for someone with an area of their own
+  link.who ??= together(j).length ? null : ids(j)[0];
+  const scope = scopeOf(j, link.who);
+  const where = await topic(cfg, store, tg, scope), reply = replyTo(msg, where);
+  const id = inScope(scope, await linkId(link.url));
   // already here, and still current: its card again, nothing new
-  const old = await db.prepare("SELECT * FROM jobs WHERE id=? OR url=?").bind(id, link.url).first<JobRow>();
+  const old = await db.prepare(`SELECT * FROM jobs WHERE (id=? OR url=?) AND ${SCOPE}`).bind(id, link.url, scope).first<JobRow>();
   // sent again with a name it isn't for yet, and nobody applied: added again for that one
   const forSomeoneElse = !!old && !!link.who && !peopleOf(j, old.person).includes(link.who) && !TRACKED.includes(old.status);
   if (old && !forSomeoneElse && !["new", "ready", "skipped", "expired"].includes(old.status)) {
@@ -1934,9 +2061,8 @@ async function addJobFromLink(env: JobsEnv, store: Store, tg: Telegram, cfg: Con
 /** The ad as a job: its title and company (from the page, else the AI), matched, posted as a card - even where a rule would leave it out, with a note why. */
 async function addJobFromAd(env: JobsEnv, store: Store, tg: Telegram, cfg: Config,
   ad: { url: string; who: string | null; id: string; page: AdPage }, msg: any): Promise<void> {
-  const db = env.DB, j = cfg.jobs;
-  const where = await topic(cfg, store, tg);
-  const reply = msg.chat?.type === "private" ? {} : { reply_to_message_id: msg.message_id };
+  const db = env.DB, scope = scopeOf(cfg.jobs, ad.who), j = viewOf(cfg.jobs, scope);
+  const where = await topic(cfg, store, tg, scope), reply = replyTo(msg, where);
   let { title, company, place, remote } = ad.page;
   let text = ad.page.text;
   if (!title || !company) {
@@ -1954,7 +2080,7 @@ async function addJobFromAd(env: JobsEnv, store: Store, tg: Telegram, cfg: Confi
   const t = now();
   const host = new URL(ad.url).host.replace(/^www\./, "");
   const row: JobRow = {
-    id: ad.id, dkey: dedupeKey(company ?? "", title), source: /linkedin/i.test(host) ? "LinkedIn" : host, title, company: company ?? "", place: place ?? "",
+    id: ad.id, dkey: inScope(scope, dedupeKey(company ?? "", title)), scope: scope || null, source: /linkedin/i.test(host) ? "LinkedIn" : host, title, company: company ?? "", place: place ?? "",
     url: ad.url, remote: remote ? 1 : 0, kind: "", text, status: "posted", why: null, person: null, facts: null, attempts: 0,
     first_seen: t, posted_at: t, applied_at: null, replied_at: null, reminded: 0, msg_id: null,
   };
@@ -1965,17 +2091,17 @@ async function addJobFromAd(env: JobsEnv, store: Store, tg: Telegram, cfg: Confi
   const notes: string[] = [];
   let person = ad.who ?? (f.for !== "none" ? f.for : null);
   if (!person) {
-    person = (await activePeople(store, j))[0] ?? ids(j)[0];
+    person = (await activePeople(store, cfg.jobs)).find((x) => ids(j).includes(x)) ?? ids(j)[0];
     notes.push(`🤔 <i>The matcher doesn't see a fit${f.reason ? ` (${esc(f.reason)})` : ""} - posted for ${esc(nameOf(j, person))} anyway, since you sent it.</i>`);
   }
   const g = fitsGerman({ person, facts: JSON.stringify(f), text, title }, j, await germanLimits(store, j));
   if (g.why && g.keep.length < peopleOf(j, person).length)
     notes.push(`⚠️ <i>Asks for ${esc(g.why.replace(/^needs /, ""))} - more than the /german setting lets through; posted anyway, since you sent it.</i>`);
   const shown: JobRow = { ...row, person, kind: f.kind, facts: JSON.stringify(f) };
-  await db.prepare(`INSERT OR REPLACE INTO jobs (id,dkey,source,title,company,place,url,remote,kind,text,status,why,person,facts,first_seen,posted_at,attempts,reminded)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+  await db.prepare(`INSERT OR REPLACE INTO jobs (id,dkey,source,title,company,place,url,remote,kind,text,status,why,person,facts,first_seen,posted_at,attempts,reminded,scope)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
     .bind(shown.id, shown.dkey, shown.source, shown.title, shown.company, shown.place, shown.url, shown.remote, shown.kind, text,
-      "posted", null, person, shown.facts, t, t, 0, 0).run();
+      "posted", null, person, shown.facts, t, t, 0, 0, scope || null).run();
   await store.kvSet(`jobs_pasted:${shown.id}`, "1");          // the full ad: no asking for it before a letter
   const sent = await tg.send(`${notes.length ? `${notes.join("\n")}\n\n` : ""}${card(shown, j)}`, { ...tg.keyboard(jobKeyboard(shown, j)), ...where, ...reply });
   await setJob(db, shown.id, { msg_id: sent?.result?.message_id ?? null });
@@ -1993,7 +2119,7 @@ export async function adReply(env: JobsEnv, store: Store, tg: Telegram, msg: any
   if (linkAsk) {
     if (text.length < PASTE_MIN) {
       await tg.send(`That's only ${text.length} characters. Paste the whole ad text (tasks, requirements, contact) as one reply.`,
-        { ...(await topic(cfg, store, tg)), reply_to_message_id: msg.message_id });
+        { ...(await topic(cfg, store, tg, scopeOf(j, linkAsk.who))), reply_to_message_id: msg.message_id });
       return true;
     }
     await store.kvSet(`jobs_linkask:${to}`, "null");
@@ -2008,7 +2134,7 @@ export async function adReply(env: JobsEnv, store: Store, tg: Telegram, msg: any
     const r = await db.prepare("SELECT * FROM jobs WHERE id=?").bind(change.id).first<JobRow>();
     if (!r) return false;
     if (text.length < 3) return true;
-    await tg.send("✏️ Rewriting the letter with that…", { ...(await topic(cfg, store, tg)), reply_to_message_id: msg.message_id });
+    await tg.send("✏️ Rewriting the letter with that…", { ...(await topic(cfg, store, tg, r.scope)), reply_to_message_id: msg.message_id });
     await letterButton(env, store, tg, cfg, r, "wnote", change.who, { answer: async () => undefined, message: { message_id: msg.message_id, chat: msg.chat } }, text);
     try { await tg.deleteMessage(to); } catch { /* gone */ }
     await store.kvSet(`jobs_letterask:${to}`, "null");       // answered: one change per ✏️
@@ -2018,7 +2144,7 @@ export async function adReply(env: JobsEnv, store: Store, tg: Telegram, msg: any
   const row = ask ? await db.prepare("SELECT * FROM jobs WHERE id=?").bind(ask.id).first<JobRow>()
     : await db.prepare("SELECT * FROM jobs WHERE msg_id=?").bind(to).first<JobRow>();
   if (!row) return false;
-  const where = { ...(await topic(cfg, store, tg)), reply_to_message_id: msg.message_id };
+  const where = { ...(await topic(cfg, store, tg, row.scope)), reply_to_message_id: msg.message_id };
   if (text.length < PASTE_MIN) {
     // a short remark under a card is just chatter; under the request it's a paste that went wrong
     if (ask) await tg.send(`That's only ${text.length} characters. Paste the whole ad text (tasks, requirements, contact) as one reply.`, where);
@@ -2052,15 +2178,16 @@ const where = (j: Jobs) => [...j.cities.map((c) => c.name), ...(j.remote ? ["rem
  * /jobs: per person, where everything stands, as a table; then buttons for
  * the waiting list and the tracker (the same as /waitinglist and /tracker).
  */
-export async function jobsBoard(db: D1Database, store: Store): Promise<[string, Button[][]]> {
+export async function jobsBoard(db: D1Database, store: Store, who: string | null = null): Promise<[string, Button[][]]> {
   const cfg = await loadConfig(store);
   if (!cfg) return [NO_CONFIG, []];
   if (!cfg.modules.jobs) return ["💼 Jobs are switched off in the config.", []];
-  const j = cfg.jobs;
+  // nobody named and nobody searched together: the first of those with their own
+  const scope = scopeOf(cfg.jobs, who ?? (together(cfg.jobs).length ? null : ids(cfg.jobs)[0])), j = viewOf(cfg.jobs, scope);
   await ensureTable(db);
   const { results } = await db.prepare(
-    `SELECT person, status, COUNT(*) n FROM jobs WHERE status IN ('posted','approved',${TRACKED.map((x) => `'${x}'`).join(",")})
-     GROUP BY person, status`).all<{ person: string; status: string; n: number }>();
+    `SELECT person, status, COUNT(*) n FROM jobs WHERE status IN ('posted','approved',${TRACKED.map((x) => `'${x}'`).join(",")}) AND ${SCOPE}
+     GROUP BY person, status`).bind(scope).all<{ person: string; status: string; n: number }>();
   const by: Record<string, Record<string, number>> = {};
   const total: Record<string, number> = {};
   for (const r of results ?? []) {
@@ -2076,22 +2203,27 @@ export async function jobsBoard(db: D1Database, store: Store): Promise<[string, 
     ];
     return `<pre>${rows.map(([l, n]) => rowOf(l, n, 22)).join("\n")}</pre>`;
   };
-  const active = await activePeople(store, j);
+  const on = (await activePeople(store, cfg.jobs)).filter((w) => ids(j).includes(w)), active = on.length ? on : ids(j);
+  // those searched on their own have a board of their own
+  const others = scope ? [] : cfg.jobs.people.filter((p) => p.area && p.active);
   const text = [`💼 <b>Jobs</b>\n<i>${esc(where(j))}</i>`,
     ...active.map((w) => `${byId(j, w)!.icon} <b>${nameOf(j, w)}</b>\n${table(by[w] ?? {})}`),
-    `<i>/waitinglist · /tracker · /cv · /skills ${active[0]}</i>`].join("\n\n");
+    others.length ? others.map((p) => `${p.icon} ${esc(p.name)} has a search of their own: /jobs ${p.id}`).join("\n") : "",
+    `<i>/waitinglist · /tracker · /cv · /skills ${active[0]}</i>`].filter(Boolean).join("\n\n");
   return [text, [[
-    { text: `🔖 Waiting list (${total.approved ?? 0})`, callback_data: "jb:list:waiting:-" },
-    { text: `📋 Tracker (${TRACKED.reduce((a, x) => a + (total[x] ?? 0), 0)})`, callback_data: "jb:list:tracker:-" },
+    { text: `🔖 Waiting list (${total.approved ?? 0})`, callback_data: `jb:list:waiting:${scope ? `0.${scope}` : "-"}` },
+    { text: `📋 Tracker (${TRACKED.reduce((a, x) => a + (total[x] ?? 0), 0)})`, callback_data: `jb:list:tracker:${scope || "-"}` },
   ]]];
 }
 
 /** /skills diba · /skills diba + Power BI · /skills arman - Vue */
-export async function skillsCommand(store: Store, args: string[]): Promise<string> {
+export async function skillsCommand(store: Store, args: string[], mine = ""): Promise<string> {
   const cfg = await loadConfig(store);
   if (!cfg) return NO_CONFIG;
   if (!cfg.modules.jobs) return "💼 Jobs are switched off in the config.";
   const j = cfg.jobs;
+  // in someone's own topic: /skills, /skills + Excel
+  if (mine && (!args[0] || args[0] === "+" || args[0] === "-")) args = [mine, ...args];
   const w = (args[0] ?? "").toLowerCase();
   const [a, b = a] = ids(j);
   if (!ids(j).includes(w)) return `Try /skills ${a}, /skills ${a} + Power BI, /skills ${b} - Vue`;
@@ -2110,12 +2242,12 @@ export async function skillsCommand(store: Store, args: string[]): Promise<strin
  * /cv - send the saved CVs. To save one: send the PDF in the chat and answer
  * it with /cv diba (or send it with /cv diba as the caption).
  */
-export async function cvCommand(store: Store, tg: Telegram, msg: any, args: string[], where: Record<string, unknown>): Promise<void> {
+export async function cvCommand(store: Store, tg: Telegram, msg: any, args: string[], where: Record<string, unknown>, mine = ""): Promise<void> {
   const chat = String(msg.chat.id);
   const cfg = await loadConfig(store);
   if (!cfg?.modules.jobs) { await tg.send(cfg ? "💼 Jobs are switched off in the config." : NO_CONFIG, where, chat); return; }
   const j = cfg.jobs;
-  const w = (args[0] ?? "").toLowerCase();
+  const w = (args[0] ?? mine).toLowerCase();
   const doc = msg.document ?? msg.reply_to_message?.document;
   if (doc) {
     if (!ids(j).includes(w)) { await tg.send(`Whose CV is it? Answer the PDF with ${ids(j).map((x) => `/cv ${x}`).join(" or ")}.`, where, chat); return; }
@@ -2123,7 +2255,7 @@ export async function cvCommand(store: Store, tg: Telegram, msg: any, args: stri
     await tg.send(`📎 Saved as ${nameOf(j, w)}'s CV - /cv sends it, and it comes with every cover letter.`, where, chat);
     return;
   }
-  const whom = ids(j).includes(w) ? [w] : await activePeople(store, j);
+  const whom = ids(j).includes(w) ? [w] : (await activePeople(store, j)).filter((x) => !scopeOf(j, x) || !together(j).length);
   let sent = 0;
   for (const p of whom) {
     const id = await store.kvGet(`jobs_cv:${p}`);
@@ -2139,24 +2271,26 @@ async function weekly(env: JobsEnv, store: Store, tg: Telegram, cfg: Config): Pr
   const week = d.toISOString().slice(0, 10);
   if ((await store.kvGet("jobs_weekly")) === week) return false;
   await store.kvSet("jobs_weekly", week);
-  const text = await weeklyReport(env.DB, store);
-  if (text) await tg.send(text, await topic(cfg, store, tg));
+  for (const x of await scopesOf(store, cfg.jobs)) {
+    const text = await weeklyReport(env.DB, store, x.id);
+    if (text) await tg.send(text, await topic(cfg, store, tg, x.id));
+  }
   return true;
 }
 
-export async function weeklyReport(db: D1Database, store: Store): Promise<string> {
+export async function weeklyReport(db: D1Database, store: Store, scope = ""): Promise<string> {
   const cfg = await loadConfig(store);
   if (!cfg) return NO_CONFIG;
   if (!cfg.modules.jobs) return "💼 Jobs are switched off in the config.";
-  const j = cfg.jobs;
+  const j = viewOf(cfg.jobs, scope);
   await ensureTable(db);
   const p = await people(store, j);
   const weekAgo = now() - 7 * 86400;
   const { results } = await db.prepare(
-    `SELECT * FROM jobs WHERE person IS NOT NULL AND status NOT IN ('new','ready','skipped')`).all<JobRow>();
+    `SELECT * FROM jobs WHERE person IS NOT NULL AND status NOT IN ('new','ready','skipped') AND ${SCOPE}`).bind(scope).all<JobRow>();
   const rows = results ?? [];
   const parts: string[] = ["📊 <b>Jobs - weekly report</b>"];
-  for (const w of await activePeople(store, j)) {
+  for (const w of (await activePeople(store, cfg.jobs)).filter((x) => ids(j).includes(x))) {
     const mine = rows.filter((r) => peopleOf(j, r.person).includes(w));
     const fx = (r: JobRow): Partial<Facts> => (r.facts ? JSON.parse(r.facts) : {});
     const newThisWeek = mine.filter((r) => (r.posted_at ?? 0) > weekAgo);

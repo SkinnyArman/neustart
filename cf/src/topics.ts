@@ -5,16 +5,31 @@
 // or in a group without topics, posts go to the main chat, and creating it is
 // tried again every few hours.
 
-import type { Config, TopicKey } from "./config.ts";
+import type { Config, FixedTopic, TopicKey } from "./config.ts";
 import type { Store } from "./store.ts";
 import type { Telegram } from "./telegram.ts";
 
-export const TOPIC_NAMES: Record<TopicKey, string> = {
+export const TOPIC_NAMES: Record<FixedTopic, string> = {
   rooms: "🏠 Rooms", bike: "🚲 Bikes", bed: "🛏 Bed", kommode: "🗄 Kommode", carpet: "🧶 Carpet",
   washer: "🧼 Washing machine", chair: "🪑 Desk chair", free: "🎁 Free stuff", jobs: "💼 Jobs", casual_jobs: "🧺 Casual jobs",
   culture_events: "🎭 Cultural events", career_events: "🎤 Career events", sport_events: "🏟 Sport events",
 };
 const RETRY_AFTER = 6 * 3600;
+
+/** What a new topic is called: "💼 Jobs", "💼 Jobs · Sam", "🏡 Flats · Sam". */
+export function topicName(cfg: Config, key: TopicKey): string {
+  const [kind, id] = key.split(":");
+  if (id === undefined) return TOPIC_NAMES[key as FixedTopic];
+  const name = (kind === "jobs" ? cfg.jobs.people : cfg.flats).find((x) => x.id === id)?.name ?? id;
+  return `${kind === "jobs" ? "💼 Jobs" : "🏡 Flats"} · ${name}`.slice(0, 128);
+}
+
+/** The topic's thread id if it has one already: nothing is created for asking. */
+export async function knownTopic(cfg: Config, store: Store, key: TopicKey): Promise<number | null> {
+  if (cfg.topics[key]) return cfg.topics[key]!;
+  const saved = cfg.topics_mode === "none" ? null : await store.kvGet(`topic:${key}`);
+  return saved && !saved.startsWith("0@") ? Number(saved) || null : null;
+}
 
 /**
  * Once per topic, before its first post: what will come here and how to
@@ -43,7 +58,7 @@ export async function topicOf(cfg: Config, store: Store, tg: Telegram, key: Topi
   if (saved && !saved.startsWith("0@")) return Number(saved) || null;
   if (saved && now - Number(saved.slice(2)) < RETRY_AFTER) return null;
   try {
-    const r = await tg.createForumTopic(TOPIC_NAMES[key]);
+    const r = await tg.createForumTopic(topicName(cfg, key));
     const id = Number(r?.result?.message_thread_id);
     if (id > 0) { await store.kvSet(`topic:${key}`, String(id)); return id; }
   } catch (e: any) {
